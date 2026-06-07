@@ -188,7 +188,7 @@ export default function HomePage() {
         transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] as const }}
       >
         <div className="relative mb-6 h-24 w-24">
-          <Image src="/logo.png" alt="Ilmify" fill className="object-contain" priority />
+          <Image src="/logo.webp" alt="Ilmify" fill className="object-contain" priority />
         </div>
         <h1 className="text-3xl font-bold font-heading tracking-tight mb-2" style={{ color: '#d4ad4a' }}>
           Ilmify

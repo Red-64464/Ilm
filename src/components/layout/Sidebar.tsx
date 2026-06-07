@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import Image from 'next/image';
@@ -42,7 +43,7 @@ const decouvrirNav = [
   { href: '/favorites', label: 'Favoris', icon: Heart },
 ] as const;
 
-function NavLink({
+const NavLink = memo(function NavLink({
   href,
   label,
   icon: Icon,
@@ -78,11 +79,11 @@ function NavLink({
       <span>{label}</span>
     </Link>
   );
-}
+});
 
 const DISCORD_INVITE_URL = 'https://discord.gg/ilmify';
 
-export default function Sidebar({ onOpenInstallGuide }: { onOpenInstallGuide?: () => void }) {
+const Sidebar = memo(function Sidebar({ onOpenInstallGuide }: { onOpenInstallGuide?: () => void }) {
   const pathname = usePathname();
   const router = useRouter();
   const { isAdmin, logout, user } = useAuth();
@@ -101,7 +102,7 @@ export default function Sidebar({ onOpenInstallGuide }: { onOpenInstallGuide?: (
       {/* Brand */}
       <Link href="/" className="flex items-center gap-3 px-7 py-7 hover:opacity-80 transition-opacity">
         <div className="relative h-10 w-10 shrink-0">
-          <Image src="/logo.png" alt="Ilmify" fill className="object-contain" />
+          <Image src="/logo.webp" alt="Ilmify" fill className="object-contain" />
         </div>
         <div>
           <span className="text-lg font-bold tracking-tight" style={{ color: 'var(--accent)' }}>
@@ -222,4 +223,6 @@ export default function Sidebar({ onOpenInstallGuide }: { onOpenInstallGuide?: (
       </div>
     </aside>
   );
-}
+});
+
+export default Sidebar;

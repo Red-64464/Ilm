@@ -123,11 +123,12 @@ export const mediaRepository = {
     return (data || []).map(rowToVideo);
   },
 
-  async getAllVideos(): Promise<MediaVideo[]> {
+  async getAllVideos(limit = 200): Promise<MediaVideo[]> {
     const { data, error } = await supabase
       .from('media_videos')
-      .select('*')
-      .order('order_num', { ascending: true });
+      .select('id, folder_id, title, url, thumbnail_url, channel_name, duration, tags, watched, order_num, created_at, updated_at')
+      .order('order_num', { ascending: true })
+      .limit(limit);
     if (error) throw new Error(error.message);
     return (data || []).map(rowToVideo);
   },

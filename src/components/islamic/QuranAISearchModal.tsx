@@ -3,7 +3,7 @@
 import React, { useState, useCallback } from 'react';
 import { BookOpen, Search, Loader2, Sparkles } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
-import { findRelevantVerses } from '@/lib/ai/groq';
+import { findRelevantVerses } from '@/lib/ai/mimo';
 import { getVerseTranslation, getArabicVerse, getAudioUrl, SURAH_LIST } from '@/lib/api/quranApi';
 import type { TopicBlock } from '@/types';
 

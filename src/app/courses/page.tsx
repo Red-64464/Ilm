@@ -20,7 +20,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import AuthGuard from '@/components/layout/AuthGuard';
 import { courseRepository } from '@/lib/repositories/courseRepository';
 import { queryCache, getCached, persistCache } from '@/lib/queryCache';
-import { generateCoursePlan } from '@/lib/ai/groq';
+import { generateCoursePlan } from '@/lib/ai/mimo';
 import { useToast } from '@/components/ui/Toast';
 import JsonImportModal from '@/components/editor/JsonImportModal';
 import type { CourseFolder, CoursePage, TopicBlock } from '@/types';

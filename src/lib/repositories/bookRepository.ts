@@ -148,16 +148,28 @@ export const bookRepository = {
 
   async search(query: string, userId?: string): Promise<Book[]> {
     if (!query.trim()) return this.getAll(userId);
-    const q = `%${query}%`;
     let dbQuery = supabase
       .from('books')
-      .select('*')
-      .or(`title.ilike.${q},author.ilike.${q},category.ilike.${q}`)
-      .order('added_at', { ascending: false });
+      .select('id, title, author, status, progress, cover_url, category, language, tags, passage_count, added_at')
+      .textSearch('search_vector', query.trim(), { type: 'websearch' })
+      .order('added_at', { ascending: false })
+      .limit(40);
     if (userId) dbQuery = dbQuery.eq('user_id', userId);
     const { data, error } = await dbQuery;
-    if (error) throw new Error(error.message);
-    return (data || []).map(rowToBook);
+    if (error) {
+      // Fallback to ILIKE if FTS fails (e.g. search_vector not yet available)
+      const q = `%${query}%`;
+      let fallback = supabase
+        .from('books')
+        .select('*')
+        .or(`title.ilike.${q},author.ilike.${q}`)
+        .order('added_at', { ascending: false })
+        .limit(40);
+      if (userId) fallback = fallback.eq('user_id', userId);
+      const { data: fData } = await fallback;
+      return (fData || []).map(rowToBook);
+    }
+    return (data || []).map((r) => rowToBook(r as Record<string, unknown>));
   },
 
   // Passages

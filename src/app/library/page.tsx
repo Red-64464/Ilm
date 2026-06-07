@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, useTransition, useDeferredValue } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { BookOpen, Star, Plus, Upload, Smile, Trash2, Edit3, Sparkles, FileUp, BarChart3, Loader2, BookCheck } from 'lucide-react';
@@ -26,7 +26,7 @@ import { queryCache, getCached, persistCache } from '@/lib/queryCache';
 import { useToast } from '@/components/ui/Toast';
 import type { Book } from '@/types';
 import { parseBookImport } from '@/lib/importBooks';
-import { detectBookCategory, generateBookRecommendations } from '@/lib/ai/groq';
+import { detectBookCategory, generateBookRecommendations } from '@/lib/ai/mimo';
 
 const statusTabs = [
   { id: 'all', label: 'Tous' },
@@ -75,6 +75,8 @@ export default function LibraryPage() {
   const router = useRouter();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState('all');
+  const [, startTransition] = useTransition();
+  const deferredSearch = useDeferredValue(search);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newAuthor, setNewAuthor] = useState('');
@@ -143,11 +145,11 @@ export default function LibraryPage() {
   const filtered = useMemo(() => books.filter((b) => {
     const matchesTab = tab === 'all' || b.status === tab;
     const matchesSearch =
-      !search ||
-      b.title.toLowerCase().includes(search.toLowerCase()) ||
-      b.author.toLowerCase().includes(search.toLowerCase());
+      !deferredSearch ||
+      b.title.toLowerCase().includes(deferredSearch.toLowerCase()) ||
+      b.author.toLowerCase().includes(deferredSearch.toLowerCase());
     return matchesTab && matchesSearch;
-  }), [books, tab, search]);
+  }), [books, tab, deferredSearch]);
 
   // Pre-compute all categories once (default + user custom)
   const allCategories = useMemo(() => {
@@ -475,7 +477,7 @@ export default function LibraryPage() {
       )}
 
       <div className="mb-5 overflow-x-auto scrollbar-none -mx-5 px-5">
-        <Tabs tabs={statusTabs} activeTab={tab} onChange={setTab} />
+        <Tabs tabs={statusTabs} activeTab={tab} onChange={(t) => startTransition(() => setTab(t))} />
       </div>
 
       <div className="mb-8">
@@ -515,7 +517,7 @@ export default function LibraryPage() {
           {filtered.map((book) => {
             const bookColor = categoryHexColors[book.category] || '#6366f1';
             return (
-            <motion.div key={book.id} variants={fadeUp}>
+            <motion.div key={book.id} variants={fadeUp} className="cv-auto">
               <div onClick={() => { router.push(`/library/${book.id}`); }} className="cursor-pointer">
                 <motion.div
                   whileHover={{ y: -3, scale: 1.01 }}
@@ -537,7 +539,7 @@ export default function LibraryPage() {
                   <div className="relative z-10">
                     {/* Edit & Delete buttons */}
                     {user && (
-                      <div className="absolute top-0 right-0 flex items-center gap-1 opacity-0 group-hover/card:opacity-100 transition-all duration-200 z-10">
+                      <div className="absolute top-0 right-0 flex items-center gap-1 sm:opacity-0 sm:group-hover/card:opacity-100 transition-all duration-200 z-10">
                         <button
                           onClick={(e) => { e.preventDefault(); e.stopPropagation(); openEditModal(book); }}
                           className="p-1.5 rounded-lg cursor-pointer transition-colors"

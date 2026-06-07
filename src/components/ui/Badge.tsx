@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { memo } from 'react';
 
 type BadgeVariant = 'default' | 'green' | 'gold' | 'teal' | 'red' | 'blue';
 type BadgeSize = 'sm' | 'md';
@@ -44,4 +44,4 @@ const Badge = React.forwardRef<HTMLSpanElement, BadgeProps>(
 
 Badge.displayName = 'Badge';
 
-export default Badge;
+export default memo(Badge);

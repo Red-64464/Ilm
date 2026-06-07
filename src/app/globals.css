@@ -117,12 +117,12 @@ video::cue {
 }
 
 @keyframes page-enter {
-  from { opacity: 0; transform: translateY(10px) scale(0.99); }
-  to   { opacity: 1; transform: translateY(0)  scale(1); }
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 @keyframes page-exit {
-  from { opacity: 1; transform: translateY(0) scale(1); }
-  to   { opacity: 0; transform: translateY(-6px) scale(1.01); }
+  from { opacity: 1; }
+  to   { opacity: 0; }
 }
 @keyframes slide-from-right {
   from { opacity: 0; transform: translateX(40px); }
@@ -433,12 +433,12 @@ img {
    VIEW TRANSITIONS — Apple-style page transitions
    ============================================ */
 
-/* Default page crossfade */
+/* Crossfade racine — opacity simultanée, sans délai ni scale : pas de creux/flash */
 ::view-transition-old(root) {
-  animation: 200ms cubic-bezier(0.4, 0, 1, 1) both page-exit;
+  animation: 160ms ease-out both page-exit;
 }
 ::view-transition-new(root) {
-  animation: 280ms cubic-bezier(0, 0, 0.2, 1) 80ms both page-enter;
+  animation: 160ms ease-out both page-enter;
 }
 
 /* Forward navigation: slide left */
@@ -491,6 +491,37 @@ img {
   contain-intrinsic-size: auto 200px;
 }
 
+/* ============================================
+   INSTANT TOUCH RESPONSE
+   Eliminates the 300ms tap delay on iOS/Android.
+   touch-action:manipulation = allow panning but
+   skip double-tap-zoom detection → instant tap.
+   ============================================ */
+button,
+a,
+label,
+select,
+summary,
+[role='button'],
+[role='tab'],
+[role='menuitem'],
+[role='option'],
+input[type='button'],
+input[type='submit'],
+input[type='reset'],
+input[type='checkbox'],
+input[type='radio'],
+input[type='range'] {
+  touch-action: manipulation;
+}
+
+/* Isolate fixed nav layers from page paint */
+nav.fixed,
+.fixed[role='navigation'] {
+  contain: layout style;
+  will-change: transform;
+}
+
 /* Apple-style spring button press */
 .press-scale {
   transition: transform 120ms cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -509,4 +540,16 @@ img {
 .card-hover:hover {
   transform: translateY(-3px);
   box-shadow: var(--shadow-elevated);
+}
+
+/* content-visibility: auto — defers rendering of off-screen list items.
+   Paired with contain-intrinsic-size so the browser reserves space (prevents CLS).
+   Apply to cards and list rows on long-scroll pages. */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}
+.cv-auto-sm {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 80px;
 }

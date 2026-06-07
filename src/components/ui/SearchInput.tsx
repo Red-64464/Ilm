@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { memo, useState, useCallback } from 'react';
 import { Search, X } from 'lucide-react';
 
 export interface SearchInputProps
@@ -67,4 +67,4 @@ const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
 
 SearchInput.displayName = 'SearchInput';
 
-export default SearchInput;
+export default memo(SearchInput);

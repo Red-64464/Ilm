@@ -109,23 +109,8 @@ export const flashcardRepository = {
   },
 
   async refreshDeckCounts(deckId: string): Promise<void> {
-    const { data: cards, error: fetchError } = await supabase
-      .from('flashcards')
-      .select('mastery_level')
-      .eq('deck_id', deckId);
-
-    if (fetchError) throw new Error(fetchError.message);
-
-    const total = cards?.length || 0;
-    const mastered = cards?.filter((c) => (c.mastery_level as number) >= 80).length || 0;
-
-    const { error: updateError } = await supabase.from('flashcard_decks').update({
-      card_count: total,
-      mastered_count: mastered,
-      to_review_count: total - mastered,
-    }).eq('id', deckId);
-
-    if (updateError) throw new Error(updateError.message);
+    const { error } = await supabase.rpc('refresh_deck_counts', { p_deck_id: deckId });
+    if (error) throw new Error(error.message);
   },
 
   // Cards

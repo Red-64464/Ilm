@@ -10,8 +10,9 @@ services:
     container_name: ilmify
     restart: unless-stopped
     environment:
+      MIMO_API_KEY: ${MIMO_API_KEY}
+      MIMO_BASE_URL: ${MIMO_BASE_URL}
       GROQ_API_KEY: ${GROQ_API_KEY}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
       NODE_ENV: production
     networks:

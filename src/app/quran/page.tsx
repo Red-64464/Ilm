@@ -137,7 +137,10 @@ export default function QuranPage() {
           {tabs.map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+              setActiveTab(tab.id);
+              if (tab.id !== 'search') { setSearchResults([]); setSearchTotal(0); }
+            }}
               className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-medium transition-all"
               style={{
                 background: activeTab === tab.id ? 'var(--bg-elevated)' : 'transparent',

@@ -4,7 +4,10 @@ const PROXY_BASE = '/.netlify/functions/sunnah-proxy';
 
 async function sunnahFetch<T>(path: string, params?: Record<string, string>): Promise<T> {
   const qs = new URLSearchParams({ path, ...params });
-  const res = await fetch(`${PROXY_BASE}?${qs.toString()}`);
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  const res = await fetch(`${PROXY_BASE}?${qs.toString()}`, { signal: ctrl.signal })
+    .finally(() => clearTimeout(t));
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     if (res.status === 503 && body?.error?.includes('not configured')) {

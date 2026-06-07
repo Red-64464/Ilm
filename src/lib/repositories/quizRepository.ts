@@ -79,31 +79,10 @@ export const quizRepository = {
   },
 
   async updateMastery(questionId: string, correct: boolean): Promise<void> {
-    // Fetch current values
-    const { data: current, error: fetchErr } = await supabase
-      .from('quiz_questions')
-      .select('mastery_level, error_count, review_count')
-      .eq('id', questionId)
-      .single();
-    if (fetchErr) throw new Error(fetchErr.message);
-
-    const level = (current.mastery_level as number) || 0;
-    const errors = (current.error_count as number) || 0;
-    const reviews = (current.review_count as number) || 0;
-
-    const newLevel = correct
-      ? Math.min(100, level + (100 - level) * 0.3)
-      : Math.max(0, level - 20);
-
-    const { error } = await supabase
-      .from('quiz_questions')
-      .update({
-        mastery_level: Math.round(newLevel),
-        error_count: correct ? errors : errors + 1,
-        review_count: reviews + 1,
-        last_reviewed_at: new Date().toISOString(),
-      })
-      .eq('id', questionId);
+    const { error } = await supabase.rpc('update_question_mastery', {
+      p_question_id: questionId,
+      p_correct: correct,
+    });
     if (error) throw new Error(error.message);
   },
 

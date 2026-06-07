@@ -18,7 +18,7 @@ interface Props {
   onImported: (post: SocialPost) => void;
 }
 
-type Stage = 'idle' | 'parsing' | 'importing' | 'saving' | 'transcribing' | 'translating' | 'done' | 'error';
+type Stage = 'idle' | 'checking' | 'parsing' | 'importing' | 'saving' | 'transcribing' | 'translating' | 'done' | 'error';
 
 export default function SocialImportModal({ isOpen, onClose, userId, onImported }: Props) {
   const [url, setUrl] = useState('');
@@ -42,6 +42,8 @@ export default function SocialImportModal({ isOpen, onClose, userId, onImported 
     }
 
     // 1. Check if already imported
+    setStage('checking');
+    setMessage('Vérification du lien…');
     try {
       const existing = await socialPostRepository.getByUrl(userId, parsed.canonicalUrl);
       if (existing) {
@@ -156,7 +158,7 @@ export default function SocialImportModal({ isOpen, onClose, userId, onImported 
     }
   };
 
-  const busy = stage === 'importing' || stage === 'saving' || stage === 'transcribing' || stage === 'translating';
+  const busy = stage === 'checking' || stage === 'importing' || stage === 'saving' || stage === 'transcribing' || stage === 'translating';
 
   return (
     <Modal

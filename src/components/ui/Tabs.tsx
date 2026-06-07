@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import { motion } from 'framer-motion';
 
 export interface Tab {
@@ -64,4 +64,4 @@ const Tabs: React.FC<TabsProps> = ({ tabs, activeTab, onChange, className = '' }
   );
 };
 
-export default Tabs;
+export default memo(Tabs);

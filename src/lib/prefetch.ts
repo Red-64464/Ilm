@@ -12,14 +12,19 @@ import { mediaRepository } from './repositories/mediaRepository';
 import { favoriteRepository } from './repositories/favoriteRepository';
 
 let prefetchStarted = false;
+let prefetchUserId: string | null = null;
 
 /** Called once as soon as user is known. Warms the cache for ALL main pages. */
 export async function prefetchUserData(userId: string): Promise<void> {
-  if (prefetchStarted) return;
+  if (prefetchStarted && prefetchUserId === userId) return;
   prefetchStarted = true;
+  prefetchUserId = userId;
 
-  const set = <T>(key: string, data: T, ttlMs = 120_000) =>
+  // Guard: ignore callback if user changed (logout → new login) mid-flight
+  const set = <T>(key: string, data: T, ttlMs = 120_000) => {
+    if (prefetchUserId !== userId) return; // stale — ignore
     queryCache.set(key, data, ttlMs);
+  };
 
   await Promise.allSettled([
     // ── Home page ──────────────────────────────────────────
@@ -67,8 +72,20 @@ export async function prefetchUserData(userId: string): Promise<void> {
   ]);
 }
 
-/** Reset so prefetch fires again after logout/login */
+/** Reset so prefetch fires again after logout/login — also clears localStorage cache */
 export function resetPrefetch(): void {
   prefetchStarted = false;
+  prefetchUserId = null;
   queryCache.clear();
+  // Clear all persisted cache entries from localStorage to prevent data leakage between users
+  if (typeof window !== 'undefined') {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k?.startsWith('ilmify_cache_')) keysToRemove.push(k);
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    } catch { /* ignore */ }
+  }
 }

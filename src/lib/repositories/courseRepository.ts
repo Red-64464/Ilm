@@ -121,13 +121,14 @@ export const courseRepository = {
     return (data || []).map(rowToPage);
   },
 
-  async getAllPages(): Promise<CoursePage[]> {
+  async getAllPages(limit = 200): Promise<CoursePage[]> {
     const { data, error } = await supabase
       .from('course_pages')
-      .select('*')
-      .order('order_num', { ascending: true });
+      .select('id, folder_id, title, description, tags, icon, cover_image, order_num, created_at, updated_at')
+      .order('order_num', { ascending: true })
+      .limit(limit);
     if (error) throw new Error(error.message);
-    return (data || []).map(rowToPage);
+    return (data || []).map((r) => ({ ...rowToPage(r as Record<string, unknown>), blocks: [] }));
   },
 
   /** Lightweight query for list/preview — no blocks */

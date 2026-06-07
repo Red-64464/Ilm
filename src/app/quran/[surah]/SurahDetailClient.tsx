@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -40,12 +40,12 @@ import {
   generateSurahFlashcards,
   generateHifzPlan,
   generateThematicExplanation,
-} from '@/lib/ai/groq';
+} from '@/lib/ai/mimo';
 import type {
   SurahQuizQuestion,
   SurahFlashcard,
   HifzPlanResult,
-} from '@/lib/ai/groq';
+} from '@/lib/ai/mimo';
 import dynamic from 'next/dynamic';
 import { useQuranBookmarks, useQuranMemorization, useQuranPosition, useQuranSettings } from '@/lib/quranStorage';
 import AyahDisplay from '@/components/quran/AyahDisplay';
@@ -120,13 +120,26 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
   const visibleAyahRef = useRef(1);
   const hasScrolledToSaved = useRef(false);
 
-  // Register ayah element refs for IntersectionObserver
-  const setAyahRef = useCallback((ayahNum: number) => (el: HTMLDivElement | null) => {
-    if (el) {
-      ayahRefs.current.set(ayahNum, el);
-    } else {
-      ayahRefs.current.delete(ayahNum);
+  // Stable per-ayah ref callbacks — same function instance returned for the same ayahNum.
+  // Prevents React.memo on AyahDisplay from busting on every parent re-render.
+  const ayahRefCache = useRef<Map<number, (el: HTMLDivElement | null) => void>>(new Map());
+  const getAyahRef = useCallback((ayahNum: number): (el: HTMLDivElement | null) => void => {
+    let cb = ayahRefCache.current.get(ayahNum);
+    if (!cb) {
+      cb = (el: HTMLDivElement | null) => {
+        if (el) ayahRefs.current.set(ayahNum, el);
+        else ayahRefs.current.delete(ayahNum);
+      };
+      ayahRefCache.current.set(ayahNum, cb);
     }
+    return cb;
+  }, []);
+
+  // Stable play handler — doesn't change between audio re-renders
+  const handleAyahPlay = useCallback((ayahNum: number) => {
+    setAudioIndex(ayahNum - 1);
+    setAudioProgress(0);
+    setShowPlayer(true);
   }, []);
 
   // Load ayah data
@@ -138,24 +151,32 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
     const translationKey = getTranslationKey(settings.translationLang);
     const needsApiAudio = reciterNeedsApi(settings.reciterId);
 
-    Promise.all([
+    Promise.allSettled([
       getArabicSurah(surahNum),
       getSurahTranslation(surahNum, translationKey),
       getTransliteration(surahNum),
-      // Always fetch from Quran.com API for reliable audio across all reciters
       getSurahAudio(surahNum, settings.reciterId),
     ])
-      .then(([arabicVerses, translations, transliterations, audioUrls]) => {
+      .then(([arabicRes, translationsRes, transliterationsRes, audioRes]) => {
+        // Arabic text is mandatory — fail if unavailable
+        if (arabicRes.status === 'rejected') {
+          setError('Impossible de charger cette sourate. Vérifiez votre connexion.');
+          return;
+        }
+        const arabicVerses = arabicRes.value;
+        const translations  = translationsRes.status  === 'fulfilled' ? translationsRes.value  : [];
+        const transliterations = transliterationsRes.status === 'fulfilled' ? transliterationsRes.value : [];
+        const audioUrls     = audioRes.status     === 'fulfilled' ? audioRes.value     : [];
+
         const data: AyahData[] = arabicVerses.map((v, i) => ({
           ayah: getAyahNumber(v, i),
           arabic: v.text_uthmani,
           transliteration: transliterations[i]?.text ?? '',
-          translation: translations[i]?.translation ?? '',
+          translation: (translations[i] as { translation?: string })?.translation ?? '',
           audioUrl: audioUrls[i] || (needsApiAudio ? '' : getAudioUrl(surahNum, i + 1, settings.reciterId)),
         }));
         setAyahs(data);
       })
-      .catch(() => setError('Impossible de charger cette sourate. Vérifiez votre connexion.'))
       .finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surahNum, settings.reciterId, settings.translationLang]);
@@ -267,7 +288,10 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
   };
 
   // AI handlers
-  const versesText = ayahs.map(a => `${a.ayah}. ${a.arabic}\n${a.translation}`).join('\n\n');
+  const versesText = useMemo(
+    () => ayahs.map(a => `${a.ayah}. ${a.arabic}\n${a.translation}`).join('\n\n'),
+    [ayahs]
+  );
 
   const handleSurahSummary = async () => {
     if (surahSummary || !surahInfo) return;
@@ -319,7 +343,8 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
     setAiLoading(null);
   };
 
-  const audioUrls = ayahs.map((a) => a.audioUrl);
+  // Memoized to keep stable reference — prevents audio player from resetting on every re-render
+  const audioUrls = useMemo(() => ayahs.map((a) => a.audioUrl), [ayahs]);
 
   if (!surahInfo || isNaN(surahNum)) {
     return (
@@ -936,19 +961,15 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
               audioUrl={ayahData.audioUrl}
               isBookmarked={isBookmarked(surahNum, ayahData.ayah)}
               isMemorized={isAyahMemorized(surahNum, ayahData.ayah)}
-              onBookmark={() => toggleBookmark(surahNum, ayahData.ayah)}
-              onMemorize={() => toggleAyahMemorized(surahNum, ayahData.ayah)}
+              onBookmark={toggleBookmark}
+              onMemorize={toggleAyahMemorized}
               isPlaying={showPlayer && audioIndex === ayahData.ayah - 1}
               playProgress={showPlayer && audioIndex === ayahData.ayah - 1 ? audioProgress : undefined}
-              onPlay={() => {
-                setAudioIndex(ayahData.ayah - 1);
-                setAudioProgress(0);
-                setShowPlayer(true);
-              }}
+              onPlay={handleAyahPlay}
               arabicFontSize={settings.arabicFontSize}
               showTransliteration={!focusMode && settings.showTransliteration}
               tafsirLang={settings.translationLang}
-              ayahRef={setAyahRef(ayahData.ayah)}
+              ayahRef={getAyahRef(ayahData.ayah)}
               translationFontSize={translationFontSize}
               tajwidEnabled={tajwidEnabled}
             />

@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import type { MindMapNode } from '@/lib/ai/groq';
+import type { MindMapNode } from '@/lib/ai/mimo';
 
 interface MindMapViewerProps {
   data: MindMapNode;

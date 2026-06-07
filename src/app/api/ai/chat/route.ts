@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'nodejs';
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+// MiMo (Xiaomi) — OpenAI-compatible. Seul fournisseur IA pour tout le texte.
+const MIMO_BASE_URL = process.env.MIMO_BASE_URL ?? 'https://token-plan-ams.xiaomimimo.com/v1';
 
 // ── Sliding-window rate limiter (in-process, per-user via JWT sub) ──────────
 // At 1000 concurrent users, a single bad actor must not exhaust the GROQ quota.
@@ -59,17 +59,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const { provider = 'groq', ...forwardBody } = body;
+  // `provider` est ignoré : tout passe désormais par MiMo (un seul fournisseur).
+  const { provider: _provider, ...forwardBody } = body;
+  void _provider;
 
-  const isOpenRouter = provider === 'openrouter';
-  const apiUrl = isOpenRouter ? OPENROUTER_URL : GROQ_URL;
-  const apiKey = isOpenRouter
-    ? process.env.OPENROUTER_API_KEY
-    : process.env.GROQ_API_KEY;
-
+  const apiKey = process.env.MIMO_API_KEY;
   if (!apiKey) {
     return NextResponse.json(
-      { error: `Clé API ${provider} non configurée côté serveur` },
+      { error: 'Clé API MiMo (MIMO_API_KEY) non configurée côté serveur' },
       { status: 500 },
     );
   }
@@ -78,13 +75,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     Authorization: `Bearer ${apiKey}`,
     'Content-Type': 'application/json',
   };
-  if (isOpenRouter) {
-    headers['HTTP-Referer'] = 'https://rayan-ilmify.duckdns.org';
-    headers['X-Title'] = 'Ilmify';
-  }
 
   try {
-    const upstream = await fetch(apiUrl, {
+    const upstream = await fetch(`${MIMO_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify(forwardBody),

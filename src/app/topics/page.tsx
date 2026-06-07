@@ -8,7 +8,7 @@ import {
   LayoutGrid, List, MoreVertical, Trash2, Copy,
   Star, Upload, Globe, Loader2,
 } from 'lucide-react';
-import { analyzeArticle } from '@/lib/ai/groq';
+import { analyzeArticle } from '@/lib/ai/mimo';
 import PageHeader from '@/components/layout/PageHeader';
 import SearchInput from '@/components/ui/SearchInput';
 import Card from '@/components/ui/Card';

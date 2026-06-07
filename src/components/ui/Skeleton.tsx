@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { memo } from 'react';
 
 type SkeletonVariant = 'text' | 'card' | 'circle' | 'rectangle';
 
@@ -59,4 +59,4 @@ const Skeleton: React.FC<SkeletonProps> = ({
   return <div className="space-y-3">{items}</div>;
 };
 
-export default Skeleton;
+export default memo(Skeleton);

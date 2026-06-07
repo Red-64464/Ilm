@@ -50,7 +50,7 @@ export default function SignupPage() {
         {/* Logo */}
         <div className="text-center mb-10">
           <div className="relative mx-auto mb-4 h-20 w-20">
-            <Image src="/logo.png" alt="Ilmify" fill className="object-contain" priority />
+            <Image src="/logo.webp" alt="Ilmify" fill className="object-contain" priority />
           </div>
           <h1 className="text-2xl font-bold font-heading tracking-tight" style={{ color: '#d4ad4a' }}>
             Créer un compte

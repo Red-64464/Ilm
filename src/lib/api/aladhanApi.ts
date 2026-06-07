@@ -2,6 +2,12 @@
 
 const ALADHAN_BASE = 'https://api.aladhan.com/v1';
 
+function timedFetch(url: string, ms = 8000): Promise<Response> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(t));
+}
+
 export const DEFAULT_METHOD = 3; // Muslim World League (MWL)
 
 export interface PrayerTimings {
@@ -55,20 +61,19 @@ export interface PrayerTimesResponse {
   };
 }
 
-// Method IDs: 2 = ISNA, 3 = MWL, 5 = Egypt, 12 = UOIF (France), etc.
 export async function getPrayerTimesByCoords(
   latitude: number,
   longitude: number,
   method = DEFAULT_METHOD,
-  date?: Date
+  date?: Date,
 ): Promise<PrayerTimesResponse> {
   const d = date || new Date();
   const dd = String(d.getDate()).padStart(2, '0');
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const yyyy = d.getFullYear();
 
-  const res = await fetch(
-    `${ALADHAN_BASE}/timings/${dd}-${mm}-${yyyy}?latitude=${latitude}&longitude=${longitude}&method=${method}`
+  const res = await timedFetch(
+    `${ALADHAN_BASE}/timings/${dd}-${mm}-${yyyy}?latitude=${latitude}&longitude=${longitude}&method=${method}`,
   );
   if (!res.ok) throw new Error(`Aladhan API error: ${res.status}`);
   return res.json();
@@ -79,10 +84,10 @@ export async function getMonthlyPrayerTimes(
   longitude: number,
   month: number,
   year: number,
-  method = DEFAULT_METHOD
+  method = DEFAULT_METHOD,
 ): Promise<{ code: number; data: PrayerTimesResponse['data'][] }> {
-  const res = await fetch(
-    `${ALADHAN_BASE}/calendar/${year}/${month}?latitude=${latitude}&longitude=${longitude}&method=${method}`
+  const res = await timedFetch(
+    `${ALADHAN_BASE}/calendar/${year}/${month}?latitude=${latitude}&longitude=${longitude}&method=${method}`,
   );
   if (!res.ok) throw new Error(`Aladhan API error: ${res.status}`);
   return res.json();
@@ -105,23 +110,22 @@ export const CALCULATION_METHODS: { id: number; name: string }[] = [
   { id: 15, name: 'Moonsighting Committee Worldwide' },
 ];
 
-// Qibla direction API
 export interface QiblaResponse {
   code: number;
   status: string;
   data: {
     latitude: number;
     longitude: number;
-    direction: number; // degrees from North
+    direction: number;
   };
 }
 
 export async function getQiblaDirection(
   latitude: number,
-  longitude: number
+  longitude: number,
 ): Promise<QiblaResponse> {
-  const res = await fetch(
-    `${ALADHAN_BASE}/qibla/${latitude}/${longitude}`
+  const res = await timedFetch(
+    `${ALADHAN_BASE}/qibla/${latitude}/${longitude}`,
   );
   if (!res.ok) throw new Error(`Aladhan API error: ${res.status}`);
   return res.json();

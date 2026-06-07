@@ -1,4 +1,7 @@
 import type { NextConfig } from "next";
+import bundleAnalyzer from '@next/bundle-analyzer';
+
+const withBundleAnalyzer = bundleAnalyzer({ enabled: process.env.ANALYZE === 'true' });
 
 // Security headers applied to every response.
 // HSTS, X-Frame-Options, nosniff, referrer-policy are set by Traefik too.
@@ -40,13 +43,11 @@ const securityHeaders = [
         'https://*.tiktokcdn.com',
         'https://tikwm.com',
       ].join(' '),
-      "media-src 'self' blob: https://rayan-supabase.duckdns.org",
+      "media-src 'self' blob: https://rayan-supabase.duckdns.org https://verses.quran.com https://mirrors.quranicaudio.com https://everyayah.com https://cdn.islamic.network https://audio.qurancdn.com",
       [
         "connect-src 'self'",
         'https://rayan-supabase.duckdns.org',
         'wss://rayan-supabase.duckdns.org',
-        'https://api.groq.com',
-        'https://openrouter.ai',
         'https://api.hadith.gading.dev',
         'https://api.alquran.cloud',
         'https://equran.id',
@@ -54,6 +55,13 @@ const securityHeaders = [
         'https://tikwm.com',
         'https://pipedapi.kavin.rocks',
         'https://piped-api.privacy.com.de',
+        // Quran APIs (client-side fetches in SurahDetailClient)
+        'https://api.quran.com',
+        'https://quranenc.com',
+        'https://verses.quran.com',
+        'https://mirrors.quranicaudio.com',
+        'https://everyayah.com',
+        'https://cdn.islamic.network',
       ].join(' '),
       "frame-src 'self' https://www.youtube.com https://youtube.com",
       "worker-src 'self' blob:",
@@ -96,4 +104,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default withBundleAnalyzer(nextConfig);

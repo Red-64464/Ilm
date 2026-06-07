@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
 import type { User, Session, AuthCredentials, SignupData } from '@/types';
 import { authService, setCachedAuth, getCachedAuth } from '@/lib/auth/authService';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -52,7 +52,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const buildUserFromSession = async (supaSession: import('@supabase/supabase-js').Session) => {
       const { data: profile } = await supabase
         .from('profiles')
-        .select('*')
+        .select('id, username, display_name, role, created_at, avatar_url')
         .eq('id' as never, supaSession.user.id)
         .single();
 
@@ -194,7 +194,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (supaSession?.user) {
       const { data: profile } = await supabase
         .from('profiles')
-        .select('*')
+        .select('id, username, display_name, role, created_at, avatar_url')
         .eq('id' as never, supaSession.user.id)
         .single();
       if (profile) {
@@ -221,8 +221,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const isAdmin = user?.role === 'admin';
 
+  // Memoize context value — prevents all useAuth() consumers from re-rendering
+  // when an unrelated piece of state changes (e.g. TOKEN_REFRESHED only updates session).
+  const value = useMemo(
+    () => ({ user, session, isLoading, isAdmin, login, signup, logout, updateUser, updatePassword, refreshUser }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user, session, isLoading, isAdmin, login, signup, logout, updateUser, updatePassword, refreshUser]
+  );
+
   return (
-    <AuthContext.Provider value={{ user, session, isLoading, isAdmin, login, signup, logout, updateUser, updatePassword, refreshUser }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

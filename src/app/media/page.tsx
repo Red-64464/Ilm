@@ -340,7 +340,16 @@ export default function MediaPage() {
   };
 
   const handleToggleWatched = async (video: MediaVideo) => {
-    try { await mediaRepository.updateVideo(video.id, { watched: !video.watched }); loadAll(); } catch { /* ignore */ }
+    // Optimistic update — instant UI feedback
+    const optimistic = { ...video, watched: !video.watched };
+    setAllVideos((prev) => prev.map((v) => (v.id === video.id ? optimistic : v)));
+    try {
+      await mediaRepository.updateVideo(video.id, { watched: !video.watched });
+      queryCache.set('media:videos', allVideos.map((v) => (v.id === video.id ? optimistic : v)), 120_000);
+    } catch {
+      // Revert on failure
+      setAllVideos((prev) => prev.map((v) => (v.id === video.id ? video : v)));
+    }
   };
 
   const handleDeleteVideo = async (id: string) => {

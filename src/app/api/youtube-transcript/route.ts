@@ -274,16 +274,18 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 
   try {
-    // Method 1: Try npm lib first (fastest)
-    const libResult = await fetchViaLib(videoId);
+    // Methods 1 & 2 in parallel (fastest path)
+    const [libResult, pageData] = await Promise.all([
+      fetchViaLib(videoId).catch(() => null),
+      fetchYoutubePageData(videoId).catch(() => null),
+    ]);
+
     if (libResult && libResult.length > 0) {
       return NextResponse.json(
         { transcript: libResult, characterCount: libResult.length, method: 'lib' },
         { headers: TRANSCRIPT_CACHE_HEADERS },
       );
     }
-
-    const pageData = await fetchYoutubePageData(videoId);
 
     if (pageData) {
       const captionResult = await extractCaptionsFromPage(pageData);

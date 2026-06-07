@@ -138,7 +138,7 @@ export default function SplashScreen({ onDone }: { onDone: () => void }) {
                 {/* Logo taille mobile et desktop */}
                 <div className="relative w-16 h-16 sm:w-20 sm:h-20">
                   <Image
-                    src="/logo.png"
+                    src="/logo.webp"
                     alt="Ilmify"
                     fill
                     className="object-contain drop-shadow-lg"

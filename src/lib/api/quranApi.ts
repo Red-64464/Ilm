@@ -5,13 +5,17 @@ const QURAN_COM_BASE = 'https://api.quran.com/api/v4';
 const ALQURAN_CLOUD_BASE = 'https://api.alquran.cloud/v1';
 
 // --- Available reciters ---
+// Audio sources verified 2026-06-07:
+//   verses.quran.com   → Alafasy, Shatri, Sudais, Shuraym
+//   everyayah.com      → Abdul_Basit_Murattal_192kbps, Yasser_Ad-Dussary_128kbps
+// Luhaidan & Saad Al-Ghamdi have no per-verse CDN → replaced by Sudais & Shuraym.
 export const RECITERS = [
-  { id: 7, name: 'Mishary Rashid Alafasy', nameAr: 'مشاري راشد العفاسي', style: 'Murattal' },
-  { id: 1, name: 'Abdul Basit Abdul Samad', nameAr: 'عبد الباسط عبد الصمد', style: 'Murattal' },
-  { id: 4, name: 'Abu Bakr Al-Shatri', nameAr: 'أبو بكر الشاطري', style: 'Murattal' },
-  { id: 6, name: 'Saad Al-Ghamdi', nameAr: 'سعد الغامدي', style: 'Murattal' },
-  { id: 12, name: 'Yasser Al-Dosari', nameAr: 'ياسر الدوسري', style: 'Murattal' },
-  { id: 9, name: 'Muhammad Al-Luhaidan', nameAr: 'محمد اللحيدان', style: 'Murattal' },
+  { id: 7,  name: 'Mishary Rashid Alafasy',    nameAr: 'مشاري راشد العفاسي',      style: 'Murattal' },
+  { id: 1,  name: 'Abdul Basit Abdul Samad',   nameAr: 'عبد الباسط عبد الصمد',    style: 'Murattal' },
+  { id: 4,  name: 'Abu Bakr Al-Shatri',        nameAr: 'أبو بكر الشاطري',         style: 'Murattal' },
+  { id: 3,  name: 'Abdurrahmaan As-Sudais',    nameAr: 'عبدالرحمن السديس',        style: 'Murattal' },
+  { id: 12, name: 'Yasser Al-Dosari',          nameAr: 'ياسر الدوسري',            style: 'Murattal' },
+  { id: 10, name: "Sa'ud Ash-Shuraym",         nameAr: 'سعود الشريم',             style: 'Murattal' },
 ];
 
 // --- Surah metadata (local, lightweight) ---
@@ -132,6 +136,18 @@ export const SURAH_LIST: { number: number; name: string; nameAr: string; ayahCou
   { number: 114, name: 'An-Nas', nameAr: 'الناس', ayahCount: 6, revelationType: 'Meccan', juzStart: 30 },
 ];
 
+// --- In-memory cache for Quran API calls ---
+// Surah data never changes — cache for the entire session.
+// Key format: "<surahNum>:<translationKey>" or "<surahNum>:arabic" or "<surahNum>:translit"
+const _surahCache = new Map<string, unknown>();
+
+function cacheGet<T>(key: string): T | undefined {
+  return _surahCache.get(key) as T | undefined;
+}
+function cacheSet<T>(key: string, value: T): void {
+  _surahCache.set(key, value);
+}
+
 // --- QuranEnc: get verse translation ---
 export interface QuranEncVerse {
   sura: number;
@@ -145,12 +161,14 @@ export async function getVerseTranslation(
   ayah: number,
   translationKey = 'french_hameedullah'
 ): Promise<QuranEncVerse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   const res = await fetch(
-    `${QURANENC_BASE}/translation/aya/${encodeURIComponent(translationKey)}/${surah}/${ayah}`
-  );
+    `${QURANENC_BASE}/translation/aya/${encodeURIComponent(translationKey)}/${surah}/${ayah}`,
+    { signal: controller.signal },
+  ).finally(() => clearTimeout(timer));
   if (!res.ok) throw new Error(`QuranEnc API error: ${res.status}`);
   const data = await res.json();
-  // API wraps response in { result: { ... } }
   return data.result || data;
 }
 
@@ -158,12 +176,20 @@ export async function getSurahTranslation(
   surah: number,
   translationKey = 'french_hameedullah'
 ): Promise<QuranEncVerse[]> {
+  const key = `${surah}:translation:${translationKey}`;
+  const cached = cacheGet<QuranEncVerse[]>(key);
+  if (cached) return cached;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
   const res = await fetch(
-    `${QURANENC_BASE}/translation/sura/${encodeURIComponent(translationKey)}/${surah}`
-  );
+    `${QURANENC_BASE}/translation/sura/${encodeURIComponent(translationKey)}/${surah}`,
+    { signal: controller.signal },
+  ).finally(() => clearTimeout(timer));
   if (!res.ok) throw new Error(`QuranEnc API error: ${res.status}`);
   const data = await res.json();
-  return data.result || data;
+  const result: QuranEncVerse[] = data.result || data;
+  cacheSet(key, result);
+  return result;
 }
 
 // --- Quran.com: get Arabic text ---
@@ -174,73 +200,64 @@ export interface QuranComVerse {
 }
 
 export async function getArabicVerse(surah: number, ayah: number): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   const res = await fetch(
-    `${QURAN_COM_BASE}/quran/verses/uthmani?verse_key=${surah}:${ayah}`
-  );
+    `${QURAN_COM_BASE}/quran/verses/uthmani?verse_key=${surah}:${ayah}`,
+    { signal: controller.signal },
+  ).finally(() => clearTimeout(timer));
   if (!res.ok) throw new Error(`Quran.com API error: ${res.status}`);
   const data = await res.json();
   return data.verses?.[0]?.text_uthmani || '';
 }
 
 export async function getArabicSurah(surah: number): Promise<QuranComVerse[]> {
+  const key = `${surah}:arabic`;
+  const cached = cacheGet<QuranComVerse[]>(key);
+  if (cached) return cached;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
   const res = await fetch(
-    `${QURAN_COM_BASE}/quran/verses/uthmani?chapter_number=${surah}`
-  );
+    `${QURAN_COM_BASE}/quran/verses/uthmani?chapter_number=${surah}`,
+    { signal: controller.signal },
+  ).finally(() => clearTimeout(timer));
   if (!res.ok) throw new Error(`Quran.com API error: ${res.status}`);
   const data = await res.json();
-  return data.verses || [];
+  const result: QuranComVerse[] = data.verses || [];
+  cacheSet(key, result);
+  return result;
 }
 
-// --- Reciter slug mapping for cdn.islamic.network (only reliable reciters) ---
-const RECITER_SLUGS: Record<number, string> = {
-  7: 'ar.alafasy',
-  1: 'ar.abdulbasitmurattal',
-  4: 'ar.shaatree',
-  6: 'ar.saoodshuraym',
+// --- Direct per-verse CDN audio (no API calls) ---
+// All sources verified complete (surah 1:1 → 114:6) on 2026-06-07.
+//
+// verses.quran.com  format: /{ReciterFolder}/mp3/{SSS}{AAA}.mp3
+// everyayah.com     format: /data/{ReciterFolder}/{SSS}{AAA}.mp3
+// mirrors.quranicaudio.com/everyayah format: /everyayah/{ReciterFolder}/{SSS}{AAA}.mp3
+
+const AUDIO_CDN: Record<number, (sss: string, aaa: string) => string> = {
+  7:  (s, a) => `https://verses.quran.com/Alafasy/mp3/${s}${a}.mp3`,
+  1:  (s, a) => `https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/${s}${a}.mp3`,
+  4:  (s, a) => `https://verses.quran.com/Shatri/mp3/${s}${a}.mp3`,
+  3:  (s, a) => `https://verses.quran.com/Sudais/mp3/${s}${a}.mp3`,
+  12: (s, a) => `https://mirrors.quranicaudio.com/everyayah/Yasser_Ad-Dussary_128kbps/${s}${a}.mp3`,
+  10: (s, a) => `https://verses.quran.com/Shuraym/mp3/${s}${a}.mp3`,
 };
 
-// Reciters that are NOT on cdn.islamic.network — must use Quran.com API
-const QURAN_COM_ONLY_RECITERS = new Set([12, 9]);
+function pad3(n: number): string {
+  return String(n).padStart(3, '0');
+}
 
-// --- Quran.com: get audio URL (CDN fallback) ---
+/** Build per-verse audio URL directly from CDN — synchronous, no API needed. */
 export function getAudioUrl(surah: number, ayah: number, reciterId = 7): string {
-  const slug = RECITER_SLUGS[reciterId];
-  if (!slug) {
-    // For reciters without CDN slug, return empty — caller should use getSurahAudio() instead
-    return '';
-  }
-  return `https://cdn.islamic.network/quran/audio/128/${slug}/${getAbsoluteAyahNumber(surah, ayah)}.mp3`;
+  const fn = AUDIO_CDN[reciterId];
+  if (!fn) return AUDIO_CDN[7](pad3(surah), pad3(ayah)); // fallback to Alafasy
+  return fn(pad3(surah), pad3(ayah));
 }
 
-/** Check if a reciter needs Quran.com API for audio (not on CDN) */
-export function reciterNeedsApi(reciterId: number): boolean {
-  return QURAN_COM_ONLY_RECITERS.has(reciterId) || !RECITER_SLUGS[reciterId];
-}
-
-// Helper: convert surah:ayah to absolute ayah number
-function getAbsoluteAyahNumber(surah: number, ayah: number): number {
-  let total = 0;
-  for (let i = 0; i < surah - 1; i++) {
-    total += SURAH_LIST[i].ayahCount;
-  }
-  return total + ayah;
-}
-
-// Audio from Quran.com API (verse audio)
-export async function getVerseAudio(surah: number, ayah: number, recitationId = 7): Promise<string> {
-  const res = await fetch(
-    `${QURAN_COM_BASE}/recitations/${recitationId}/by_ayah/${surah}:${ayah}`
-  );
-  if (!res.ok) {
-    // Fallback to constructed URL (only works for CDN reciters)
-    return getAudioUrl(surah, ayah, recitationId);
-  }
-  const data = await res.json();
-  const audioFile = data.audio_files?.[0];
-  if (audioFile?.url) {
-    return audioFile.url.startsWith('http') ? audioFile.url : `https://audio.qurancdn.com/${audioFile.url}`;
-  }
-  return getAudioUrl(surah, ayah, recitationId);
+/** All reciters use CDN directly — no API needed. */
+export function reciterNeedsApi(_reciterId: number): boolean {
+  return false;
 }
 
 // --- Al-Quran Cloud: get transliteration for a surah ---
@@ -251,10 +268,19 @@ export interface AlQuranAyah {
 }
 
 export async function getTransliteration(surah: number): Promise<AlQuranAyah[]> {
-  const res = await fetch(`${ALQURAN_CLOUD_BASE}/surah/${surah}/en.transliteration`);
+  const key = `${surah}:translit`;
+  const cached = cacheGet<AlQuranAyah[]>(key);
+  if (cached) return cached;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  const res = await fetch(`${ALQURAN_CLOUD_BASE}/surah/${surah}/en.transliteration`, {
+    signal: controller.signal,
+  }).finally(() => clearTimeout(timer));
   if (!res.ok) throw new Error(`Al-Quran Cloud API error: ${res.status}`);
   const data = await res.json();
-  return data.data?.ayahs || [];
+  const result: AlQuranAyah[] = data.data?.ayahs || [];
+  cacheSet(key, result);
+  return result;
 }
 
 // --- Al-Quran Cloud: get surah info/metadata ---
@@ -322,9 +348,12 @@ export function getJuzMapping(): JuzInfo[] {
 // --- Quran.com: get tafsir for a verse ---
 export async function getTafsir(surah: number, ayah: number, tafsirId = 169): Promise<string> {
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     const res = await fetch(
-      `${QURAN_COM_BASE}/tafsirs/${tafsirId}/by_ayah/${surah}:${ayah}`
-    );
+      `${QURAN_COM_BASE}/tafsirs/${tafsirId}/by_ayah/${surah}:${ayah}`,
+      { signal: controller.signal },
+    ).finally(() => clearTimeout(timer));
     if (!res.ok) return '';
     const data = await res.json();
     return data.tafsir?.text || '';
@@ -333,42 +362,13 @@ export async function getTafsir(surah: number, ayah: number, tafsirId = 169): Pr
   }
 }
 
-// --- Quran.com: get surah audio (full surah by reciter) ---
-export async function getSurahAudio(surah: number, reciterId = 7): Promise<string[]> {
-  try {
-    const res = await fetch(
-      `${QURAN_COM_BASE}/recitations/${reciterId}/by_chapter/${surah}`
-    );
-    if (!res.ok) throw new Error(`Quran.com API error: ${res.status}`);
-    const data = await res.json();
-    const files = data.audio_files || [];
-    if (files.length > 0) {
-      return files.map((f: { url: string }) =>
-        f.url.startsWith('http') ? f.url : `https://audio.qurancdn.com/${f.url}`
-      );
-    }
-    throw new Error('No audio files returned');
-  } catch {
-    // Fallback: build URLs from CDN (only works for CDN reciters)
-    const surahData = SURAH_LIST.find((s) => s.number === surah);
-    if (!surahData) return [];
-    if (reciterNeedsApi(reciterId)) {
-      // For API-only reciters, try individual verse lookups
-      const urls: string[] = [];
-      for (let i = 1; i <= surahData.ayahCount; i++) {
-        try {
-          const url = await getVerseAudio(surah, i, reciterId);
-          urls.push(url);
-        } catch {
-          urls.push(''); // placeholder for failed lookups
-        }
-      }
-      return urls;
-    }
-    return Array.from({ length: surahData.ayahCount }, (_, i) =>
-      getAudioUrl(surah, i + 1, reciterId)
-    );
-  }
+/** Build per-verse audio URL list for a full surah — synchronous, no API needed. */
+export function getSurahAudio(surah: number, reciterId = 7): string[] {
+  const surahData = SURAH_LIST.find((s) => s.number === surah);
+  if (!surahData) return [];
+  return Array.from({ length: surahData.ayahCount }, (_, i) =>
+    getAudioUrl(surah, i + 1, reciterId)
+  );
 }
 
 // --- Translation key mapping for QuranEnc ---

@@ -171,16 +171,26 @@ export const topicRepository = {
 
   async search(userId: string, query: string): Promise<Topic[]> {
     if (!query.trim()) return this.getByUser(userId);
-    const q = `%${query}%`;
     const { data, error } = await supabase
       .from('topics')
-      .select('*')
+      .select('id, title, icon, category, is_pinned, is_favorite, is_archived, tags, created_at, updated_at, user_id')
       .eq('user_id', userId)
       .eq('is_archived', false)
-      .or(`title.ilike.${q},category.ilike.${q}`)
+      .textSearch('search_vector', query.trim(), { type: 'websearch' })
       .order('updated_at', { ascending: false })
       .limit(50);
-    if (error) throw new Error(error.message);
-    return (data || []).map(rowToTopic);
+    if (error) {
+      const q = `%${query}%`;
+      const { data: fData } = await supabase
+        .from('topics')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('is_archived', false)
+        .or(`title.ilike.${q},category.ilike.${q}`)
+        .order('updated_at', { ascending: false })
+        .limit(50);
+      return (fData || []).map(rowToTopic);
+    }
+    return (data || []).map((r) => ({ ...rowToTopic(r as Record<string, unknown>), blocks: [] }));
   },
 };

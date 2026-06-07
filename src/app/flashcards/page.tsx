@@ -110,6 +110,7 @@ export default function FlashcardsPage() {
     try {
       await flashcardRepository.deleteDeck(deckId);
       setDecks(prev => prev.filter(d => d.id !== deckId));
+      setExpandedDeck(prev => (prev === deckId ? null : prev));
     } catch (err) {
       console.error('Error deleting deck:', err);
     }
@@ -254,6 +255,7 @@ export default function FlashcardsPage() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.25, delay: Math.min(i * 0.03, 0.3) }}
+              className="cv-auto"
             >
               <motion.div
                 whileHover={{ y: -3, scale: 1.01 }}
@@ -277,7 +279,7 @@ export default function FlashcardsPage() {
 
                 <div className="relative z-10">
                 {/* Action buttons */}
-                <div className="absolute top-3 right-3 flex items-center gap-1 opacity-0 group-hover/deck:opacity-100 transition-opacity z-10">
+                <div className="absolute top-3 right-3 flex items-center gap-1 sm:opacity-0 sm:group-hover/deck:opacity-100 transition-opacity z-10">
                   <button
                     onClick={(e) => { e.stopPropagation(); openEditDeck(deck.id); }}
                     className="p-1.5 rounded-lg cursor-pointer transition-colors"

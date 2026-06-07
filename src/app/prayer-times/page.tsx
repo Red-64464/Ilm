@@ -169,7 +169,7 @@ function scheduleNotifications(timings: PrayerTimings, minutesBefore: number) {
             tag,
           });
         } else {
-          new Notification(title, { body, tag, icon: '/logo.png' });
+          new Notification(title, { body, tag, icon: '/logo.webp' });
         }
       }, delay);
     };

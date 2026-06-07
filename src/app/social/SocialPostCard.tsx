@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Heart, Eye, MessageSquare, Play } from 'lucide-react';
 import { platformLabel, platformColor } from '@/lib/social/platforms';
@@ -29,6 +30,7 @@ function formatDuration(s?: number): string | null {
 export default function SocialPostCard({ post, onToggleFavorite }: Props) {
   const color = platformColor(post.platform);
   const dur = formatDuration(post.durationSec);
+  const router = useRouter();
 
   return (
     <motion.div
@@ -37,14 +39,18 @@ export default function SocialPostCard({ post, onToggleFavorite }: Props) {
       animate={{ opacity: 1, y: 0 }}
       whileHover={{ y: -3 }}
       transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-      className="rounded-2xl overflow-hidden relative"
+      className="cv-auto rounded-2xl overflow-hidden relative"
       style={{
         background: 'var(--bg-card)',
         border: '1px solid var(--border-subtle)',
         boxShadow: 'var(--shadow-card)',
       }}
     >
-      <Link href={`/social/${post.id}`} className="block">
+      <Link
+        href={`/social/${post.id}`}
+        className="block"
+        onMouseEnter={() => router.prefetch(`/social/${post.id}`)}
+      >
         {/* Thumbnail 9:16 for Reels/TikTok feel */}
         <div
           className="relative w-full overflow-hidden"
@@ -52,7 +58,7 @@ export default function SocialPostCard({ post, onToggleFavorite }: Props) {
         >
           {post.thumbnailUrl ? (
             <Image
-              src={post.thumbnailUrl}
+              src={`/api/social/thumb-proxy?url=${encodeURIComponent(post.thumbnailUrl)}&platform=${post.platform}&postId=${post.id}`}
               alt={post.title || 'Post'}
               fill
               unoptimized

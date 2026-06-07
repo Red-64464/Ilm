@@ -19,7 +19,7 @@ import AuthGuard from '@/components/layout/AuthGuard';
 import dynamic from 'next/dynamic';
 import { mediaRepository } from '@/lib/repositories/mediaRepository';
 import { topicRepository } from '@/lib/repositories/topicRepository';
-import { generateVideoAnalysis, answerVideoQuestion, extractVideoQuotes, findSimilarVideos, type VideoAnalysis } from '@/lib/ai/groq';
+import { generateVideoAnalysis, answerVideoQuestion, extractVideoQuotes, findSimilarVideos, type VideoAnalysis } from '@/lib/ai/mimo';
 import type { MediaVideo, TimestampNote, TopicBlock } from '@/types';
 
 const BlockEditor = dynamic(() => import('@/components/editor/BlockEditor'), {

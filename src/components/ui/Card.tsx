@@ -5,6 +5,20 @@ import { motion } from 'framer-motion';
 
 type GlowColor = 'green' | 'gold' | 'teal' | 'none';
 
+// Module-level constants — never recreated on render
+const bgMap = {
+  default: 'var(--bg-card)',
+  elevated: 'var(--bg-elevated)',
+  inset: 'var(--bg-secondary)',
+} as const;
+
+const glowShadow: Record<GlowColor, string | undefined> = {
+  green: 'var(--shadow-glow-green)',
+  gold: 'var(--shadow-glow-gold)',
+  teal: 'var(--shadow-glow-green)',
+  none: undefined,
+};
+
 export interface CardProps {
   children: React.ReactNode;
   hoverable?: boolean;
@@ -15,7 +29,7 @@ export interface CardProps {
   variant?: 'default' | 'elevated' | 'inset';
 }
 
-const Card = React.forwardRef<HTMLDivElement, CardProps>(
+const CardInner = React.forwardRef<HTMLDivElement, CardProps>(
   (
     {
       children,
@@ -28,19 +42,6 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
     },
     ref
   ) => {
-    const bgMap = {
-      default: 'var(--bg-card)',
-      elevated: 'var(--bg-elevated)',
-      inset: 'var(--bg-secondary)',
-    };
-
-    const glowShadow: Record<GlowColor, string | undefined> = {
-      green: 'var(--shadow-glow-green)',
-      gold: 'var(--shadow-glow-gold)',
-      teal: 'var(--shadow-glow-green)',
-      none: undefined,
-    };
-
     return (
       <motion.div
         ref={ref}
@@ -65,6 +66,6 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
   }
 );
 
-Card.displayName = 'Card';
-
+CardInner.displayName = 'Card';
+const Card = React.memo(CardInner);
 export default Card;

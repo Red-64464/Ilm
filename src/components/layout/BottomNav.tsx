@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState, useRef, useEffect } from 'react';
+import { memo, useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Home,
@@ -63,7 +63,7 @@ const moreGroups = [
 
 const allMoreItems = moreGroups.flatMap((g) => g.items);
 
-export default function BottomNav() {
+const BottomNav = memo(function BottomNav() {
   const pathname = usePathname();
   const [showMore, setShowMore] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -206,4 +206,6 @@ export default function BottomNav() {
       </div>
     </nav>
   );
-}
+});
+
+export default BottomNav;

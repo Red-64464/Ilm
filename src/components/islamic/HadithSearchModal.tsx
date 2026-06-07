@@ -11,7 +11,7 @@ import {
   type HadeethListItem,
   type HadeethDetail,
 } from '@/lib/api/hadithApi';
-import { findBestHadithCategories, rankHadithResults, explainHadith, explainIsnad } from '@/lib/ai/groq';
+import { findBestHadithCategories, rankHadithResults, explainHadith, explainIsnad } from '@/lib/ai/mimo';
 import type { TopicBlock } from '@/types';
 
 interface HadithSearchModalProps {

@@ -1,5 +1,7 @@
-const OPENROUTER_PRIMARY_MODEL = 'nvidia/nemotron-3-super-120b-a12b:free'; // Nemotron 120B — 262K, très fiable, rarement rate-limité
-const OPENROUTER_FALLBACK_MODEL = 'minimax/minimax-m2.5:free';              // MiniMax M2.5 — 197K context, bon fallback
+// MiMo (Xiaomi) — seul modèle IA. mimo-v2.5 (rapide) pour les tâches simples,
+// mimo-v2.5-pro (puissant) pour la génération et l'analyse complexe.
+const MIMO_FAST = 'mimo-v2.5';
+const MIMO_PRO = 'mimo-v2.5-pro';
 
 const SYSTEM_PROMPT = `Tu es un assistant pédagogique pour une application d'apprentissage islamique appelée Ilmify.
 
@@ -10,12 +12,12 @@ RÈGLES STRICTES :
 - Réponds toujours en français avec des emojy.
 - Quand on te demande du JSON, réponds UNIQUEMENT avec du JSON valide, sans texte autour, sans markdown.`;
 
-interface GroqMessage {
+interface AIMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
 }
 
-interface GroqChoice {
+interface AIChoice {
   message: { content: string };
 }
 
@@ -39,40 +41,78 @@ function sampleTranscript(text: string, maxLen: number): string {
   return `${start}\n\n[... milieu de la vidéo ...]\n\n${mid}\n\n[... fin de la vidéo ...]\n\n${end}`;
 }
 
-/** Extrait le premier objet JSON valide d'un texte brut */
-function extractJsonFromText(text: string): string {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start !== -1 && end > start) {
-    return text.slice(start, end + 1);
+/**
+ * Extrait le premier objet/tableau JSON complet d'un texte brut.
+ * Compte les brackets pour trouver la fermeture exacte,
+ * ce qui évite les faux `}` / `]` dans le texte qui suit le JSON.
+ */
+function extractJsonBlock(text: string, open: '{' | '['): string {
+  const close = open === '{' ? '}' : ']';
+  const start = text.indexOf(open);
+  if (start === -1) return text;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) { escaped = false; continue; }
+    if (ch === '\\' && inString) { escaped = true; continue; }
+    if (ch === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === open) depth++;
+    else if (ch === close) { depth--; if (depth === 0) return text.slice(start, i + 1); }
   }
-  return text;
+  return text.slice(start);
+}
+
+function extractJsonFromText(text: string): string {
+  return extractJsonBlock(text, '{');
 }
 
 function extractJsonArrayFromText(text: string): string {
-  const start = text.indexOf('[');
-  const end = text.lastIndexOf(']');
-  if (start !== -1 && end > start) {
-    return text.slice(start, end + 1);
-  }
-  return text;
+  return extractJsonBlock(text, '[');
 }
 
-async function callGroq(
-  messages: GroqMessage[],
+/** Retire un éventuel wrapper markdown ```json ... ``` autour d'une réponse. */
+function stripCodeFences(text: string): string {
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  return fence ? fence[1].trim() : text.trim();
+}
+
+/**
+ * Choisit le modèle MiMo selon l'intention de l'ancien nom de modèle.
+ * - Tâches simples/rapides (ranking, catégorisation) → mimo-v2.5
+ * - Génération & analyse complexe (ou non précisé) → mimo-v2.5-pro
+ */
+function resolveMiMoModel(model?: string): string {
+  if (!model) return MIMO_PRO;
+  const m = model.toLowerCase();
+  if (m.includes('8b') || m.includes('instant') || m.includes('flash') || m === MIMO_FAST) {
+    return MIMO_FAST;
+  }
+  return MIMO_PRO;
+}
+
+/**
+ * Appel unique vers MiMo (Xiaomi) via le proxy /api/ai/chat.
+ * Seul point d'entrée IA : le 3e argument (modèle) choisit mimo-v2.5 (rapide)
+ * ou mimo-v2.5-pro (puissant) via resolveMiMoModel.
+ */
+async function callMiMo(
+  messages: AIMessage[],
   json = false,
-  model = 'llama-3.3-70b-versatile',
+  model?: string,
   retries = 3,
   maxTokens = 2048,
 ): Promise<string> {
+  const mimoModel = resolveMiMoModel(model);
   let lastError: Error | null = null;
-  // On json_validate_failed we retry without response_format (model still outputs JSON from prompt)
   let useJsonMode = json;
 
   for (let attempt = 0; attempt < retries; attempt++) {
     try {
       const body: Record<string, unknown> = {
-        model,
+        model: mimoModel,
         messages,
         temperature: 0.7,
         max_tokens: maxTokens,
@@ -82,140 +122,47 @@ async function callGroq(
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: 'groq', ...body }),
+        body: JSON.stringify(body),
       });
 
       if (!res.ok) {
         const errText = await res.text();
 
-        // Special recovery: json_validate_failed means JSON was truncated mid-stream.
-        // 1. Try to salvage whatever was generated (failed_generation field).
-        // 2. If not recoverable, retry without response_format so the model
-        //    generates JSON as text (then we extract it manually).
-        if (res.status === 400 && json && errText.includes('json_validate_failed')) {
-          try {
-            const errJson = JSON.parse(errText) as { error?: { failed_generation?: string } };
-            const failedGen = errJson?.error?.failed_generation;
-            if (failedGen) {
-              const extracted = extractJsonFromText(failedGen);
-              JSON.parse(extracted); // throws if still invalid
-              return extracted;      // valid JSON recovered — use it
-            }
-          } catch {
-            // failed_generation is also invalid; fall through to retry without json mode
-          }
-          // Disable json_object mode for subsequent attempts
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(`Erreur MiMo (${res.status}): ${errText.slice(0, 200)}`);
+        }
+        // Le format JSON natif a échoué → réessaie sans, on extraira nous-mêmes.
+        if (res.status === 400 && useJsonMode) {
           useJsonMode = false;
           continue;
         }
-
-        if (res.status === 401 || res.status === 403) {
-          throw new Error(`Erreur Groq (${res.status}): ${errText.slice(0, 200)}`);
-        }
-        // 429 = rate limited → wait longer and retry
+        // 429 = rate limited → courte attente puis retry
         if (res.status === 429) {
-          // Extract wait time from error message if available
-          const waitMatch = errText.match(/try again in ([\d.]+)s/);
-          const waitSecs = waitMatch ? Math.ceil(parseFloat(waitMatch[1])) + 2 : 20;
-          console.warn(`[Groq] Rate limit 429 on ${model}, waiting ${waitSecs}s...`);
           if (attempt < retries - 1) {
-            await new Promise(r => setTimeout(r, waitSecs * 1000));
+            await new Promise(r => setTimeout(r, 5000));
             continue;
           }
         }
-        throw new Error(`Erreur Groq (${res.status}): ${errText.slice(0, 200)}`);
+        throw new Error(`Erreur MiMo (${res.status}): ${errText.slice(0, 200)}`);
       }
 
       const data = await res.json();
-      const content = (data.choices as GroqChoice[])[0].message.content;
-      // If we fell back to non-json mode, extract the JSON object from prose text
-      if (json && !useJsonMode) {
-        return extractJsonFromText(content);
-      }
-      return content;
+      const content = (data.choices as AIChoice[])[0].message.content;
+      // En mode JSON, on nettoie un éventuel wrapper markdown ; les fonctions
+      // appelantes parsent ensuite (objet via JSON.parse, tableau via extract).
+      return json ? stripCodeFences(content) : content;
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
-      // Don't retry on auth errors
       if (lastError.message.includes('(401)') || lastError.message.includes('(403)')) {
         throw lastError;
       }
       if (attempt < retries - 1) {
-        // Exponential backoff: 2s, 6s, 18s
-        await new Promise(r => setTimeout(r, 2000 * Math.pow(3, attempt)));
+        await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
       }
     }
   }
 
-  throw lastError || new Error('Erreur Groq inconnue après plusieurs tentatives');
-}
-
-/** Appelle l'API OpenRouter — Qwen 3 235B en premier, fallback Nemotron si rate-limit */
-async function callOpenRouter(
-  messages: GroqMessage[],
-  json = false,
-  model?: string,
-  retries = 2,
-  maxTokens = 8000,
-): Promise<string> {
-  // Ordre de tentative : modèle demandé → primary → fallback
-  const modelsToTry = model
-    ? [model]
-    : [OPENROUTER_PRIMARY_MODEL, OPENROUTER_FALLBACK_MODEL];
-
-  let lastError: Error | null = null;
-
-  for (const currentModel of modelsToTry) {
-    for (let attempt = 0; attempt < retries; attempt++) {
-      try {
-        const body: Record<string, unknown> = {
-          model: currentModel,
-          messages,
-          temperature: 0.7,
-          max_tokens: maxTokens,
-        };
-        if (json) body.response_format = { type: 'json_object' };
-
-        const res = await fetch('/api/ai/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider: 'openrouter', ...body }),
-        });
-
-        if (!res.ok) {
-          const errText = await res.text();
-          if (res.status === 401 || res.status === 403) {
-            throw new Error(`Erreur OpenRouter (${res.status}): ${errText.slice(0, 200)}`);
-          }
-          // 429 = rate limited → skip to fallback model immediately
-          if (res.status === 429) {
-            console.warn(`[OpenRouter] ${currentModel} rate-limité (429), bascule vers fallback...`);
-            lastError = new Error(`Rate limit ${currentModel}`);
-            break; // sort de la boucle retries → passe au modèle suivant
-          }
-          throw new Error(`Erreur OpenRouter (${res.status}): ${errText.slice(0, 200)}`);
-        }
-
-        const data = await res.json();
-        const content = (data.choices as GroqChoice[])[0].message.content;
-        if (json) {
-          return extractJsonFromText(content);
-        }
-        return content;
-      } catch (err) {
-        lastError = err instanceof Error ? err : new Error(String(err));
-        if (lastError.message.includes('(401)') || lastError.message.includes('(403)')) {
-          throw lastError;
-        }
-        // If rate-limited, break inner loop to try next model
-        if (lastError.message.startsWith('Rate limit')) break;
-        if (attempt < retries - 1) {
-          await new Promise(r => setTimeout(r, 2000 * Math.pow(2, attempt)));
-        }
-      }
-    }
-  }
-
-  throw lastError || new Error('Erreur OpenRouter inconnue après plusieurs tentatives');
+  throw lastError || new Error('Erreur MiMo inconnue après plusieurs tentatives');
 }
 
 // ─── 1. Auto-generate flashcards from a passage ───
@@ -245,7 +192,7 @@ Réponds en JSON avec ce format exact :
   ]
 }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
     true,
   );
@@ -303,10 +250,10 @@ Réponds en JSON :
   ]
 }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
     true,
-    'llama-3.1-8b-instant',
+    MIMO_FAST,
   );
   const parsed = JSON.parse(raw);
   return (parsed.questions || []) as GeneratedQuizQuestion[];
@@ -322,10 +269,10 @@ Titre : ${title}
 Texte :
 ${truncateContent(content)}`;
 
-  return callGroq(
+  return callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
     false,
-    'llama-3.1-8b-instant',
+    MIMO_FAST,
   );
 }
 
@@ -346,10 +293,10 @@ ${reflection}
 
 Réponds UNIQUEMENT avec la réflexion améliorée, sans introduction ni commentaire.`;
 
-  return callGroq(
+  return callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
     false,
-    'llama-3.1-8b-instant',
+    MIMO_FAST,
   );
 }
 
@@ -369,7 +316,7 @@ Choisis les 3 catégories les plus pertinentes pour cette recherche.
 Réponds en JSON :
 { "categoryIds": ["id1", "id2", "id3"] }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: 'Tu es un assistant qui aide à trouver des catégories de hadiths. Réponds uniquement en JSON.' }, { role: 'user', content: prompt }],
     true,
   );
@@ -391,10 +338,10 @@ ${list}
 Classe les 5 hadiths les plus pertinents par rapport à la recherche. Réponds en JSON :
 { "rankedIds": ["id1", "id2", "id3", "id4", "id5"] }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: 'Tu es un assistant qui classe des hadiths par pertinence. Réponds uniquement en JSON.' }, { role: 'user', content: prompt }],
     true,
-    'llama-3.1-8b-instant',
+    MIMO_FAST,
   );
   const parsed = JSON.parse(raw);
   return (parsed.rankedIds || []) as string[];
@@ -415,7 +362,7 @@ Réponds en JSON :
   ]
 }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [
       { role: 'system', content: 'Tu es un assistant spécialisé dans les références coraniques. Donne UNIQUEMENT des références de versets qui existent réellement dans le Coran. Réponds en JSON.' },
       { role: 'user', content: prompt },
@@ -450,7 +397,7 @@ Réponds en JSON :
 
 IMPORTANT : Pour les versets, donne UNIQUEMENT des références réelles du Coran. Pour les hadiths, donne des mots-clés de recherche, pas des hadiths inventés.`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
     true,
   );
@@ -484,10 +431,10 @@ Compare le hadith de l'utilisateur avec les résultats. Réponds de manière con
 
 IMPORTANT : Base-toi UNIQUEMENT sur les données HadeethEnc fournies ci-dessus. N'invente aucune information.`;
 
-  return callGroq(
+  return callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
     false,
-    'llama-3.1-8b-instant',
+    MIMO_FAST,
   );
 }
 // ─── 9. Analyze YouTube video transcript ───
@@ -521,16 +468,15 @@ export async function generateVideoAnalysis(
 ): Promise<VideoAnalysis> {
   const report = (step: string, partial?: Partial<VideoAnalysis>) => { if (onProgress) onProgress(step, partial); };
 
-  const hasOpenRouter = true;
   const isLong = transcript.length > 15000;
 
-  // For long transcripts on OpenRouter, we can send much more context
-  const maxInputChars = (isLong && hasOpenRouter) ? 40000 : 15000;
+  // MiMo gère un large contexte — on envoie beaucoup plus pour les longues vidéos
+  const maxInputChars = isLong ? 40000 : 15000;
   const sampled = sampleTranscript(transcript, maxInputChars);
   const context = `Titre : ${videoTitle}${channelName ? `\nChaîne : ${channelName}` : ''}\n\nTranscription :\n${sampled}`;
 
-  const synthTarget = (isLong && hasOpenRouter) ? '3000-5000 mots' : '1200-1800 mots';
-  const keyPointsTarget = (isLong && hasOpenRouter) ? '15 et 25 points' : '10 et 15 points';
+  const synthTarget = isLong ? '3000-5000 mots' : '1200-1800 mots';
+  const keyPointsTarget = isLong ? '15 et 25 points' : '10 et 15 points';
 
   // Stage 1 prompt: résumé + synthèse + points clés
   const textPrompt = `Analyse en profondeur cette vidéo et génère :
@@ -584,130 +530,55 @@ RÈGLES pour le quiz (8-10 questions QCM) :
 - Mélange de questions faciles, moyennes et difficiles
 - Format : { "question": "...", "options": ["A","B","C","D"], "correctAnswer": 0, "explanation": "..." }`;
 
-  const blocksPrompt = buildBlocksPrompt(hasOpenRouter ? 16000 : 6000);
+  const blocksPrompt = buildBlocksPrompt(16000);
 
   report('Analyse en cours...');
 
-  // Run both stages in PARALLEL — Groq for Stage 1, OpenRouter for Stage 2 (different providers = no rate conflicts)
-  // If no OpenRouter, run sequentially on Groq with a small pause
-  if (hasOpenRouter) {
-    const stage1Messages = [{ role: 'system' as const, content: SYSTEM_PROMPT }, { role: 'user' as const, content: textPrompt }];
-    const stage2Messages = [{ role: 'system' as const, content: SYSTEM_PROMPT }, { role: 'user' as const, content: blocksPrompt }];
+  // Les deux étapes en PARALLÈLE sur MiMo : résumé/synthèse + note de cours/quiz
+  const stage1Messages = [{ role: 'system' as const, content: SYSTEM_PROMPT }, { role: 'user' as const, content: textPrompt }];
+  const stage2Messages = [{ role: 'system' as const, content: SYSTEM_PROMPT }, { role: 'user' as const, content: blocksPrompt }];
 
-    const stage1Fn = isLong
-      ? callOpenRouter(stage1Messages, true, undefined, 3, 12000)
-      : callGroq(stage1Messages, true, 'llama-3.3-70b-versatile', 3, 6000);
+  const results = await Promise.allSettled([
+    callMiMo(stage1Messages, true, MIMO_PRO, 3, 12000),
+    callMiMo(stage2Messages, true, MIMO_PRO, 3, 16000),
+  ]);
 
-    const stage2Fn = callOpenRouter(stage2Messages, true, undefined, 3, 16000);
+  const errors: string[] = [];
+  let textParsed: { summary?: string; synthesis?: string; keyPoints?: string[] } = {};
+  let blocksParsed: { blocks?: { type: string; content: string; metadata?: Record<string, string> }[]; chapters?: VideoChapter[]; quizQuestions?: VideoQuizQuestion[] } = {};
 
-    // Race: whichever finishes first gets shown as partial result
-    const results = await Promise.allSettled([stage1Fn, stage2Fn]);
-
-    const errors: string[] = [];
-    let textParsed: { summary?: string; synthesis?: string; keyPoints?: string[] } = {};
-    let blocksParsed: { blocks?: { type: string; content: string; metadata?: Record<string, string> }[]; chapters?: VideoChapter[]; quizQuestions?: VideoQuizQuestion[] } = {};
-
-    if (results[0].status === 'fulfilled') {
-      try { textParsed = JSON.parse(extractJsonFromText(results[0].value)); } catch (e) { errors.push(`Stage 1 JSON: ${e}`); }
-    } else {
-      errors.push(`Stage 1 OpenRouter: ${results[0].reason}`);
-      // Fallback Stage 1 to Groq if it was on OpenRouter (long transcripts)
-      if (isLong) {
-        report('Analyse du résumé (fallback Groq)...');
-        try {
-          const fallbackRaw = await callGroq(stage1Messages, true, 'llama-3.3-70b-versatile', 3, 6000);
-          textParsed = JSON.parse(extractJsonFromText(fallbackRaw));
-          report('Résumé terminé, suite de l\'analyse...', {
-            summary: textParsed.summary ?? '',
-            synthesis: textParsed.synthesis ?? '',
-            keyPoints: textParsed.keyPoints ?? [],
-          });
-        } catch (e) { errors.push(`Stage 1 Groq fallback: ${e}`); }
-      }
-    }
-
-    if (results[1].status === 'fulfilled') {
-      try { blocksParsed = JSON.parse(extractJsonFromText(results[1].value)); } catch (e) { errors.push(`Stage 2 JSON: ${e}`); }
-    } else {
-      errors.push(`Stage 2 OpenRouter: ${results[1].reason}`);
-    }
-
-    // Fallback Stage 2 to Groq if OpenRouter failed (rate limit, etc.)
-    const hasBlocks = !!((blocksParsed.blocks && blocksParsed.blocks.length > 0) || (blocksParsed.quizQuestions && blocksParsed.quizQuestions.length > 0));
-    if (!hasBlocks) {
-      report('Génération des blocs (fallback Groq)...');
-      // Rebuild prompt with smaller transcript for Groq's TPM limit
-      const groqBlocksPrompt = buildBlocksPrompt(4000);
-      const groqStage2Messages = [{ role: 'system' as const, content: SYSTEM_PROMPT }, { role: 'user' as const, content: groqBlocksPrompt }];
-      // Small pause if Stage 1 was also on Groq to avoid rate limits
-      if (!isLong) await new Promise(r => setTimeout(r, 5000));
-      try {
-        const fallbackRaw = await callGroq(groqStage2Messages, true, 'llama-3.3-70b-versatile', 3, 8000);
-        blocksParsed = JSON.parse(extractJsonFromText(fallbackRaw));
-      } catch (e) { errors.push(`Stage 2 Groq fallback: ${e}`); }
-    }
-
-    if (errors.length > 0) {
-      console.warn('[AI Analysis] Errors:', errors);
-    }
-
-    // If BOTH stages failed completely, throw instead of returning empty
-    const hasText = !!(textParsed.summary || textParsed.synthesis || (textParsed.keyPoints && textParsed.keyPoints.length > 0));
-    const hasBlocksFinal = !!((blocksParsed.blocks && blocksParsed.blocks.length > 0) || (blocksParsed.quizQuestions && blocksParsed.quizQuestions.length > 0));
-    if (!hasText && !hasBlocksFinal) {
-      throw new Error(`L'analyse IA a échoué : ${errors.join(' | ') || 'Aucune donnée retournée par les modèles'}`);
-    }
-
-    return {
-      summary: textParsed.summary ?? '',
-      synthesis: textParsed.synthesis ?? '',
-      keyPoints: textParsed.keyPoints ?? [],
-      blocks: blocksParsed.blocks ?? [],
-      chapters: blocksParsed.chapters ?? [],
-      quizQuestions: blocksParsed.quizQuestions ?? [],
-    };
+  if (results[0].status === 'fulfilled') {
+    try { textParsed = JSON.parse(extractJsonFromText(results[0].value)); } catch (e) { errors.push(`Étape 1 JSON: ${e}`); }
+  } else {
+    errors.push(`Étape 1 MiMo: ${results[0].reason}`);
   }
 
-  // Fallback: Groq-only sequential mode
-  report('Analyse du contenu (étape 1/2)...');
-  const textRaw = await callGroq(
-    [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: textPrompt }],
-    true, 'llama-3.3-70b-versatile', 3, 6000,
-  );
-
-  let textParsed: { summary?: string; synthesis?: string; keyPoints?: string[] };
-  try {
-    textParsed = JSON.parse(extractJsonFromText(textRaw));
-  } catch {
-    textParsed = { summary: '', synthesis: '', keyPoints: [] };
+  if (results[1].status === 'fulfilled') {
+    try { blocksParsed = JSON.parse(extractJsonFromText(results[1].value)); } catch (e) { errors.push(`Étape 2 JSON: ${e}`); }
+  } else {
+    errors.push(`Étape 2 MiMo: ${results[1].reason}`);
   }
 
-  // Show Stage 1 results immediately while Stage 2 loads
-  report('Génération du quiz (étape 2/2)...', {
-    summary: textParsed.summary ?? '',
-    synthesis: textParsed.synthesis ?? '',
-    keyPoints: textParsed.keyPoints ?? [],
-  });
+  // Nouvel essai de l'étape 2 si elle est revenue vide (transcript réduit pour fiabilité)
+  const hasBlocks = !!((blocksParsed.blocks && blocksParsed.blocks.length > 0) || (blocksParsed.quizQuestions && blocksParsed.quizQuestions.length > 0));
+  if (!hasBlocks) {
+    report('Génération des blocs (nouvel essai)...');
+    const retryMessages = [{ role: 'system' as const, content: SYSTEM_PROMPT }, { role: 'user' as const, content: buildBlocksPrompt(8000) }];
+    try {
+      const retryRaw = await callMiMo(retryMessages, true, MIMO_PRO, 3, 12000);
+      blocksParsed = JSON.parse(extractJsonFromText(retryRaw));
+    } catch (e) { errors.push(`Étape 2 nouvel essai: ${e}`); }
+  }
 
-  // Short pause for Groq rate limit (reduced from 20s)
-  await new Promise(r => setTimeout(r, 10000));
+  if (errors.length > 0) {
+    console.warn('[Analyse IA] Erreurs:', errors);
+  }
 
-  // Rebuild with smaller transcript for Groq TPM limit
-  const groqBlocksPrompt = buildBlocksPrompt(4000);
-  const blocksRaw = await callGroq(
-    [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: groqBlocksPrompt }],
-    true, 'llama-3.3-70b-versatile', 3, 8000,
-  );
-
-  let blocksParsed: {
-    blocks?: { type: string; content: string; metadata?: Record<string, string> }[];
-    chapters?: VideoChapter[];
-    quizQuestions?: VideoQuizQuestion[];
-  };
-  try {
-    blocksParsed = JSON.parse(extractJsonFromText(blocksRaw));
-  } catch {
-    blocksParsed = { blocks: [], chapters: [], quizQuestions: [] };
+  // Si les deux étapes échouent totalement, on lève une erreur plutôt que renvoyer du vide
+  const hasText = !!(textParsed.summary || textParsed.synthesis || (textParsed.keyPoints && textParsed.keyPoints.length > 0));
+  const hasBlocksFinal = !!((blocksParsed.blocks && blocksParsed.blocks.length > 0) || (blocksParsed.quizQuestions && blocksParsed.quizQuestions.length > 0));
+  if (!hasText && !hasBlocksFinal) {
+    throw new Error(`L'analyse IA a échoué : ${errors.join(' | ') || 'Aucune donnée retournée par MiMo'}`);
   }
 
   return {
@@ -728,9 +599,7 @@ export async function answerVideoQuestion(
   question: string,
 ): Promise<{ answer: string; citation: string }> {
   const isLong = transcript.length > 15000;
-  const useOR = isLong;
-  const callAI = useOR ? callOpenRouter : callGroq;
-  const truncated = useOR ? sampleTranscript(transcript, 20000) : truncateContent(transcript, 8000);
+  const truncated = isLong ? sampleTranscript(transcript, 20000) : truncateContent(transcript, 8000);
   const prompt = `Tu analyses la transcription d'une vidéo intitulée "${videoTitle}".
 
 Transcription :
@@ -746,10 +615,10 @@ Réponds en JSON :
 
 IMPORTANT : Base-toi UNIQUEMENT sur la transcription fournie. Si la réponse n'est pas dans la transcription, indique-le clairement dans "answer" et laisse "citation" vide.`;
 
-  const raw = await callAI(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
     true,
-    useOR ? undefined : 'llama-3.1-8b-instant',
+    isLong ? MIMO_PRO : MIMO_FAST,
     3,
     1200,
   );
@@ -791,10 +660,10 @@ Réponds en JSON :
   ]
 }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
     true,
-    'llama-3.3-70b-versatile',
+    MIMO_PRO,
     3,
     4000,
   );
@@ -841,7 +710,7 @@ L'explication doit :
 
 Réponds uniquement avec l'explication, sans titre ni introduction.`;
 
-  return callGroq(
+  return callMiMo(
     [
       {
         role: 'system',
@@ -851,7 +720,7 @@ Réponds uniquement avec l'explication, sans titre ni introduction.`;
       { role: 'user', content: prompt },
     ],
     false,
-    'llama-3.1-8b-instant',
+    MIMO_FAST,
     2,
     600,
   );
@@ -884,18 +753,19 @@ Traduction : ${translation}
 Trouve 2 à 4 hadiths authentiques (sahih ou hasan) en lien avec ce verset.
 Réponds UNIQUEMENT en JSON valide, un tableau d'objets avec les clés : "text" (texte du hadith en français), "source" (collection et numéro, ex: Sahih Bukhari 1234), "relevance" (une phrase expliquant le lien avec le verset).`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [
       { role: 'system', content: 'Tu es un spécialiste du hadith. Réponds uniquement en JSON valide (un tableau). Ne mets pas de markdown autour.' },
       { role: 'user', content: prompt },
     ],
-    true,
-    'llama-3.1-8b-instant',
+    false,
+    MIMO_FAST,
     2,
-    1200,
+    1500,
   );
   try {
-    const parsed = JSON.parse(raw.startsWith('[') ? raw : extractJsonArrayFromText(raw));
+    const cleaned = stripCodeFences(raw);
+    const parsed = JSON.parse(cleaned.startsWith('[') ? cleaned : extractJsonArrayFromText(cleaned));
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -915,18 +785,19 @@ Traduction : ${translation}
 Trouve 3 à 5 versets du Coran thématiquement liés à celui-ci.
 Réponds UNIQUEMENT en JSON valide, un tableau d'objets avec les clés : "surah" (numéro), "ayah" (numéro), "surahName" (nom en français), "reason" (une phrase expliquant le lien).`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [
       { role: 'system', content: 'Tu es un spécialiste du Coran. Réponds uniquement en JSON valide (un tableau). Ne mets pas de markdown autour.' },
       { role: 'user', content: prompt },
     ],
-    true,
-    'llama-3.1-8b-instant',
+    false,
+    MIMO_FAST,
     2,
-    1200,
+    1500,
   );
   try {
-    const parsed = JSON.parse(raw.startsWith('[') ? raw : extractJsonArrayFromText(raw));
+    const cleaned = stripCodeFences(raw);
+    const parsed = JSON.parse(cleaned.startsWith('[') ? cleaned : extractJsonArrayFromText(cleaned));
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -947,13 +818,13 @@ Explique les circonstances de révélation (Asbab al-Nuzul) de ce verset en 3 à
 Si les circonstances exactes ne sont pas connues, mentionne-le et donne le contexte historique général de la sourate.
 Réponds uniquement avec l'explication, sans titre ni introduction.`;
 
-  return callGroq(
+  return callMiMo(
     [
       { role: 'system', content: 'Tu es un spécialiste du Coran et des sciences coraniques. Tu fournis des informations sur les Asbab al-Nuzul basées sur les sources reconnues (Al-Wahidi, Al-Suyuti). Réponds en français.' },
       { role: 'user', content: prompt },
     ],
     false,
-    'llama-3.1-8b-instant',
+    MIMO_FAST,
     2,
     600,
   );
@@ -971,18 +842,19 @@ Donne la traduction mot à mot de ce verset.
 Réponds UNIQUEMENT en JSON valide, un tableau d'objets avec les clés : "arabic" (le mot arabe), "transliteration" (translittération), "meaning" (sens en français).
 L'ordre doit suivre l'ordre des mots arabes (de droite à gauche).`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [
       { role: 'system', content: 'Tu es un spécialiste de la langue arabe coranique. Réponds uniquement en JSON valide (un tableau). Ne mets pas de markdown autour.' },
       { role: 'user', content: prompt },
     ],
-    true,
-    'llama-3.1-8b-instant',
+    false,
+    MIMO_FAST,
     2,
-    1500,
+    1800,
   );
   try {
-    const parsed = JSON.parse(raw.startsWith('[') ? raw : extractJsonArrayFromText(raw));
+    const cleaned = stripCodeFences(raw);
+    const parsed = JSON.parse(cleaned.startsWith('[') ? cleaned : extractJsonArrayFromText(cleaned));
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -1015,16 +887,10 @@ Le résumé doit :
 
 Réponds UNIQUEMENT avec le résumé, sans titre ni introduction.`;
 
-  const hasOR = true;
-  if (hasOR && passagesText.length > 8000) {
-    return callOpenRouter(
-      [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-      false, undefined, 2, 4000,
-    );
-  }
-  return callGroq(
+  const maxTokens = passagesText.length > 8000 ? 4000 : 3000;
+  return callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    false, 'llama-3.3-70b-versatile', 3, 3000,
+    false, MIMO_PRO, 3, maxTokens,
   );
 }
 
@@ -1054,11 +920,11 @@ Réponds en JSON :
   "tip": "Un conseil de lecture motivant"
 }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.1-8b-instant', 2, 2000,
+    true, MIMO_FAST, 2, 4000,
   );
-  return JSON.parse(raw);
+  return JSON.parse(extractJsonFromText(stripCodeFences(raw)));
 }
 
 // ─── 14. AI book category detection ───
@@ -1079,9 +945,9 @@ Catégories disponibles : Aqida, Hadith, Sira, Fiqh, Tafsir, Adhkar, Éducation,
 Réponds en JSON :
 { "category": "nom de la catégorie" }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.1-8b-instant', 2, 200,
+    true, MIMO_FAST, 2, 200,
   );
   const parsed = JSON.parse(raw);
   return parsed.category || 'Autre';
@@ -1109,9 +975,9 @@ Réponds en JSON :
   ]
 }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.3-70b-versatile', 2, 2000,
+    true, MIMO_PRO, 2, 2000,
   );
   const parsed = JSON.parse(raw);
   return (parsed.recommendations || []) as { title: string; author: string; reason: string }[];
@@ -1143,9 +1009,9 @@ Réponds en JSON :
 
 Si tout est correct, retourne status "ok" avec un tableau vide.`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.3-70b-versatile', 2, 2000,
+    true, MIMO_PRO, 2, 2000,
   );
   return JSON.parse(raw);
 }
@@ -1194,9 +1060,9 @@ Réponds en JSON :
   ]
 }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.3-70b-versatile', 2, 3000,
+    true, MIMO_PRO, 2, 3000,
   );
   return JSON.parse(raw) as MindMapNode;
 }
@@ -1237,12 +1103,10 @@ Réponds en JSON :
 
 Types de blocs disponibles : heading1, heading2, heading3, paragraph, bullet-list, callout, reminder, source, definition, divider, verse, hadith, quote`;
 
-  const hasOR = true;
-  const callAI = (hasOR && transcript.length > 8000) ? callOpenRouter : callGroq;
-  const raw = await callAI(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
     true,
-    hasOR && transcript.length > 8000 ? undefined : 'llama-3.3-70b-versatile',
+    MIMO_PRO,
     3, 8000,
   );
   return JSON.parse(raw);
@@ -1275,9 +1139,9 @@ Réponds en JSON :
 
 percentPosition = position approximative dans la vidéo (0-100).`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.3-70b-versatile', 2, 3000,
+    true, MIMO_PRO, 2, 3000,
   );
   return JSON.parse(raw);
 }
@@ -1301,7 +1165,7 @@ Donne une explication complète de ce hadith en français :
 
 Réponds uniquement avec l'explication, sans titre ni introduction. Structure en paragraphes clairs.`;
 
-  return callGroq(
+  return callMiMo(
     [
       {
         role: 'system',
@@ -1309,7 +1173,7 @@ Réponds uniquement avec l'explication, sans titre ni introduction. Structure en
       },
       { role: 'user', content: prompt },
     ],
-    false, 'llama-3.3-70b-versatile', 2, 2000,
+    false, MIMO_PRO, 2, 2000,
   );
 }
 
@@ -1329,7 +1193,7 @@ Explique cette chaîne de transmission en français de manière accessible :
 
 Réponds de manière concise et pédagogique, sans titre.`;
 
-  return callGroq(
+  return callMiMo(
     [
       {
         role: 'system',
@@ -1337,7 +1201,7 @@ Réponds de manière concise et pédagogique, sans titre.`;
       },
       { role: 'user', content: prompt },
     ],
-    false, 'llama-3.1-8b-instant', 2, 1500,
+    false, MIMO_FAST, 2, 1500,
   );
 }
 
@@ -1358,11 +1222,11 @@ Réponds en JSON :
   "suggestedCategories": ["catégorie1", "catégorie2", "catégorie3"]
 }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.1-8b-instant', 2, 500,
+    true, MIMO_FAST, 2, 2000,
   );
-  return JSON.parse(raw);
+  return JSON.parse(extractJsonFromText(raw));
 }
 
 // ─── 23. Similar videos recommendation ───
@@ -1384,9 +1248,9 @@ Classe les 5 vidéos les plus similaires/pertinentes à la vidéo actuelle.
 Réponds en JSON :
 { "similarIds": ["id1", "id2", "id3", "id4", "id5"] }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.1-8b-instant', 2, 500,
+    true, MIMO_FAST, 2, 500,
   );
   const parsed = JSON.parse(raw);
   return (parsed.similarIds || []) as string[];
@@ -1422,9 +1286,9 @@ export async function generateSurahSummary(
 ): Promise<string> {
   const prompt = `Voici les versets de la sourate ${surahNumber} (${surahName}) :\n\n${versesText}\n\nRédige un résumé concis et pédagogique de cette sourate en français. Mentionne les thèmes principaux, le contexte de révélation si pertinent, et les leçons clés. Maximum 300 mots.`;
 
-  return await callGroq(
+  return await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    false, 'llama-3.3-70b-versatile', 2, 1024,
+    false, MIMO_PRO, 2, 1024,
   );
 }
 
@@ -1435,11 +1299,11 @@ export async function generateSurahQuiz(
 ): Promise<SurahQuizQuestion[]> {
   const prompt = `Voici les versets de la sourate ${surahNumber} (${surahName}) :\n\n${versesText}\n\nGénère 5 questions de quiz à choix multiple basées UNIQUEMENT sur le contenu de ces versets.\n\nRéponds en JSON :\n[{ "question": "...", "options": ["A", "B", "C", "D"], "correctIndex": 0, "explanation": "..." }]`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.3-70b-versatile', 2, 2048,
+    false, MIMO_PRO, 2, 2048,
   );
-  return JSON.parse(extractJsonArrayFromText(raw));
+  return JSON.parse(extractJsonArrayFromText(stripCodeFences(raw)));
 }
 
 export async function generateSurahFlashcards(
@@ -1449,11 +1313,11 @@ export async function generateSurahFlashcards(
 ): Promise<SurahFlashcard[]> {
   const prompt = `Voici les versets de la sourate ${surahNumber} (${surahName}) :\n\n${versesText}\n\nGénère 8 flashcards de vocabulaire/concepts clés tirés de ces versets.\n\nRéponds en JSON :\n[{ "arabic": "mot arabe", "transliteration": "translittération", "meaning": "sens en français", "context": "contexte dans la sourate" }]`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.3-70b-versatile', 2, 2048,
+    false, MIMO_PRO, 2, 2048,
   );
-  return JSON.parse(extractJsonArrayFromText(raw));
+  return JSON.parse(extractJsonArrayFromText(stripCodeFences(raw)));
 }
 
 export async function generateHifzPlan(
@@ -1462,11 +1326,12 @@ export async function generateHifzPlan(
   totalVerses: number,
   weeks: number,
 ): Promise<HifzPlanResult> {
-  const prompt = `Crée un plan de mémorisation (hifz) pour la sourate ${surahNumber} (${surahName}) qui contient ${totalVerses} versets, à réaliser en ${weeks} semaines.\n\nRéponds en JSON :\n{ "totalVerses": ${totalVerses}, "versesPerDay": <nombre>, "advice": "conseil général", "weeks": [{ "week": 1, "verses": "versets 1-10", "tip": "conseil pour cette semaine" }] }`;
+  const versesPerDay = Math.ceil(totalVerses / (weeks * 7));
+  const prompt = `Plan hifz : Sourate ${surahNumber} (${surahName}), ${totalVerses} versets, ${weeks} semaines, ~${versesPerDay} versets/jour.\n\nJSON strict (tips max 80 chars chacun) :\n{ "totalVerses": ${totalVerses}, "versesPerDay": ${versesPerDay}, "advice": "conseil court", "weeks": [{ "week": 1, "verses": "1-${versesPerDay * 7}", "tip": "..." }] }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.3-70b-versatile', 2, 1500,
+    true, MIMO_FAST, 2, 4000,
   );
   return JSON.parse(extractJsonFromText(raw));
 }
@@ -1476,9 +1341,9 @@ export async function generateThematicExplanation(
 ): Promise<{ introduction: string; verses: { surah: number; ayah: number; surahName: string; explanation: string }[]; conclusion: string }> {
   const prompt = `L'utilisateur recherche des versets coraniques sur le thème : "${query}".\n\nÀ partir de tes connaissances du Coran, trouve 3 à 5 versets pertinents et explique le lien avec le thème.\n\nRéponds en JSON :\n{ "introduction": "introduction du thème", "verses": [{ "surah": 2, "ayah": 255, "surahName": "Al-Baqara", "explanation": "explication du lien" }], "conclusion": "conclusion" }`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    true, 'llama-3.3-70b-versatile', 2, 2048,
+    true, MIMO_PRO, 2, 2048,
   );
   return JSON.parse(extractJsonFromText(raw));
 }

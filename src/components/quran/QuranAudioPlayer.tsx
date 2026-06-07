@@ -57,6 +57,9 @@ export default function QuranAudioPlayer({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const preloadedRef = useRef<Map<number, HTMLAudioElement>>(new Map());
+  // Track latest playing state without making it a dep of audio effects
+  const playingRef = useRef(false);
+  useEffect(() => { playingRef.current = playing; }, [playing]);
 
   // Preload next 3 verses
   const preloadAudio = useCallback((fromIndex: number) => {
@@ -70,28 +73,44 @@ export default function QuranAudioPlayer({
     }
   }, [audioUrls]);
 
+  // Effect 1 (declared first): Create audio element once on mount.
+  // Must be first so audioRef is populated before Effects 2 & 3 run on mount.
+  useEffect(() => {
+    const audio = new Audio();
+    audioRef.current = audio;
+    return () => {
+      audio.pause();
+      audioRef.current = null;
+    };
+  }, []);
+
+  // Effect 2: Update src when currentIndex changes.
+  // Only depends on currentIndex — NOT on audioUrls reference.
+  // Including audioUrls here would reset playback on every parent re-render because
+  // the parent creates a new audioUrls array on each render (via ayahs.map).
+  // onProgress triggers setAudioProgress in the parent which re-renders it ~4x/sec.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-
     const url = audioUrls[currentIndex];
     if (!url) return;
-
     audio.src = url;
     audio.playbackRate = speed;
     setProgress(0);
     onProgress?.(0);
-    if (playing || autoPlay) {
+    if (playingRef.current || autoPlay) {
       audio.play().catch(() => setPlaying(false));
       setPlaying(true);
     }
     preloadAudio(currentIndex);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentIndex, audioUrls]);
+  }, [currentIndex]);
 
+  // Effect 3: Attach/detach event listeners when handler logic changes.
+  // Operates on the same audio element (audioRef) — never recreates it.
   useEffect(() => {
-    const audio = new Audio();
-    audioRef.current = audio;
+    const audio = audioRef.current;
+    if (!audio) return;
 
     const handleTimeUpdate = () => {
       if (audio.duration) {
@@ -139,7 +158,6 @@ export default function QuranAudioPlayer({
     audio.addEventListener('ended', handleEnded);
 
     return () => {
-      audio.pause();
       audio.removeEventListener('timeupdate', handleTimeUpdate);
       audio.removeEventListener('ended', handleEnded);
     };

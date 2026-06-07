@@ -31,7 +31,7 @@ import AudioRecorder from '@/components/ui/AudioRecorder';
 import { useAuth } from '@/contexts/AuthContext';
 import { topicRepository } from '@/lib/repositories/topicRepository';
 import { flashcardRepository } from '@/lib/repositories/flashcardRepository';
-import { generateFlashcardsFromPassage, generateMindMap, type MindMapNode } from '@/lib/ai/groq';
+import { generateFlashcardsFromPassage, generateMindMap, type MindMapNode } from '@/lib/ai/mimo';
 import { useToast } from '@/components/ui/Toast';
 import { exportToPdf } from '@/lib/exportPdf';
 import { exportToDocx } from '@/lib/exportDocx';

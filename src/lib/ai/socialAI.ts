@@ -5,7 +5,8 @@
  */
 import type { TranscriptSegment, IslamicCitation, KeyPoint, DubiousFlag } from '@/types';
 
-const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+// MiMo (Xiaomi) — mimo-v2.5-pro pour l'analyse, traduction et citations.
+const DEFAULT_MODEL = 'mimo-v2.5-pro';
 
 interface ChatMsg {
   role: 'system' | 'user' | 'assistant';
@@ -23,10 +24,9 @@ RÈGLES :
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Appel Groq avec retry automatique sur 429.
- * Lit le délai exact depuis le message d'erreur ("try again in X.XXXs").
+ * Appel MiMo (Xiaomi) avec retry automatique sur 429.
  */
-async function callGroq(
+async function callMiMo(
   messages: ChatMsg[],
   json = false,
   maxTokens = 2048,
@@ -45,33 +45,26 @@ async function callGroq(
     const res = await fetch('/api/ai/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'groq', ...body }),
+      body: JSON.stringify(body),
     });
 
     if (res.status === 429) {
       if (attempt === maxRetries) {
         const txt = await res.text();
-        throw new Error(`Groq ${res.status}: ${txt.slice(0, 300)}`);
+        throw new Error(`MiMo ${res.status}: ${txt.slice(0, 300)}`);
       }
-      // Lire le délai exact depuis le corps JSON Groq ("try again in X.XXXs")
-      let waitMs = (attempt + 1) * 5000;
-      try {
-        const errJson = await res.clone().json() as { error?: { message?: string } };
-        const m = errJson.error?.message?.match(/try again in ([\d.]+)s/);
-        if (m) waitMs = Math.ceil(parseFloat(m[1]) * 1000) + 300;
-      } catch { /* ignore */ }
-      await sleep(waitMs);
+      await sleep((attempt + 1) * 5000);
       continue;
     }
 
     if (!res.ok) {
       const txt = await res.text();
-      throw new Error(`Groq ${res.status}: ${txt.slice(0, 300)}`);
+      throw new Error(`MiMo ${res.status}: ${txt.slice(0, 300)}`);
     }
     const data = await res.json() as { choices: Array<{ message: { content: string } }> };
     return data.choices[0].message.content;
   }
-  throw new Error('Groq: nombre maximal de tentatives atteint');
+  throw new Error('MiMo: nombre maximal de tentatives atteint');
 }
 
 function extractJson(s: string): string {
@@ -89,7 +82,7 @@ export async function translateSegments(
 ): Promise<TranscriptSegment[]> {
   if (segments.length === 0) return [];
 
-  // Batches petits pour rester sous la limite TPM du free tier Groq (12k/min)
+  // Batches petits pour des réponses fiables et rapides
   const BATCH_SIZE = 15;
   const batches: TranscriptSegment[][] = [];
   for (let i = 0; i < segments.length; i += BATCH_SIZE) {
@@ -114,7 +107,7 @@ Réponds UNIQUEMENT avec un JSON de la forme :
 Segments à traduire :
 ${JSON.stringify(payload)}`;
 
-    const raw = await callGroq(
+    const raw = await callMiMo(
       [{ role: 'system', content: SOCIAL_SYSTEM }, { role: 'user', content: prompt }],
       true,
       4000,
@@ -189,7 +182,7 @@ RÈGLES :
 - dubiousFlags : SEULEMENT si le discours contredit clairement des sources islamiques de référence ou contient un jugement hâtif. Sinon, tableau vide. Cite TOUJOURS l'extrait.
 - topics : mots-clés en kebab-case (ex: "tazkiya", "fiqh-prière", "histoire-islamique").`;
 
-  const raw = await callGroq(
+  const raw = await callMiMo(
     [{ role: 'system', content: SOCIAL_SYSTEM }, { role: 'user', content: prompt }],
     true,
     4000,

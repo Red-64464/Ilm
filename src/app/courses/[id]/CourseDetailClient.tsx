@@ -25,7 +25,7 @@ const BlockEditor = dynamic(() => import('@/components/editor/BlockEditor'), {
 import { courseRepository } from '@/lib/repositories/courseRepository';
 import { quizRepository } from '@/lib/repositories/quizRepository';
 import { flashcardRepository } from '@/lib/repositories/flashcardRepository';
-import { generateQuizFromCourse, generateFlashcardsFromPassage } from '@/lib/ai/groq';
+import { generateQuizFromCourse, generateFlashcardsFromPassage } from '@/lib/ai/mimo';
 import { useToast } from '@/components/ui/Toast';
 import { exportToPdf } from '@/lib/exportPdf';
 import { exportToDocx } from '@/lib/exportDocx';

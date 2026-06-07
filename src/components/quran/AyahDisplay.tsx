@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useRef, useCallback } from 'react';
+import { memo, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Play, Pause, Bookmark, BookmarkCheck, CheckCircle2, Circle, Share2, ChevronDown, BookOpen, Loader2, Link2, BookMarked, Languages, HelpCircle, ImagePlus } from 'lucide-react';
 import { getTafsir, SURAH_LIST } from '@/lib/api/quranApi';
-import { generateTafsirFr, generateHadithSuggestions, generateVerseConnections, generateAsbabNuzul, generateWordByWord } from '@/lib/ai/groq';
-import type { HadithSuggestion, WordTranslation } from '@/lib/ai/groq';
+import { generateTafsirFr, generateHadithSuggestions, generateVerseConnections, generateAsbabNuzul, generateWordByWord } from '@/lib/ai/mimo';
+import type { HadithSuggestion, WordTranslation } from '@/lib/ai/mimo';
 import TajwidDisplay from './TajwidDisplay';
 import VerseImageShare from './VerseImageShare';
 
@@ -18,11 +18,11 @@ interface AyahDisplayProps {
   audioUrl?: string;
   isBookmarked?: boolean;
   isMemorized?: boolean;
-  onBookmark?: () => void;
-  onMemorize?: () => void;
+  onBookmark?: (surah: number, ayah: number) => void;
+  onMemorize?: (surah: number, ayah: number) => void;
   isPlaying?: boolean;
   playProgress?: number;
-  onPlay?: () => void;
+  onPlay?: (ayahNum: number) => void;
   arabicFontSize?: number;
   showTransliteration?: boolean;
   tafsirLang?: 'fr' | 'en';
@@ -31,7 +31,7 @@ interface AyahDisplayProps {
   tajwidEnabled?: boolean;
 }
 
-export default function AyahDisplay({
+function AyahDisplay({
   surah,
   ayah,
   arabic,
@@ -88,7 +88,7 @@ export default function AyahDisplay({
 
   const handlePlay = () => {
     if (onPlay) {
-      onPlay();
+      onPlay(ayah);
       return;
     }
     if (!audioUrl) return;
@@ -197,8 +197,9 @@ export default function AyahDisplay({
       ref={ayahRef}
       data-ayah={ayah}
       initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: '0px 0px -40px 0px' }}
+      transition={{ duration: 0.25 }}
       className="rounded-2xl p-4 space-y-3"
       style={{
         background: isPlaying
@@ -253,7 +254,7 @@ export default function AyahDisplay({
             </button>
           )}
           <button
-            onClick={onBookmark}
+            onClick={() => onBookmark?.(surah, ayah)}
             className="p-2 rounded-xl transition-colors"
             style={{
               background: isBookmarked ? 'rgba(212,173,74,0.15)' : 'var(--bg-elevated)',
@@ -265,7 +266,7 @@ export default function AyahDisplay({
             {isBookmarked ? <BookmarkCheck size={14} /> : <Bookmark size={14} />}
           </button>
           <button
-            onClick={onMemorize}
+            onClick={() => onMemorize?.(surah, ayah)}
             className="p-2 rounded-xl transition-colors"
             style={{
               background: isMemorized ? 'rgba(58,170,96,0.15)' : 'var(--bg-elevated)',
@@ -554,3 +555,5 @@ export default function AyahDisplay({
     </motion.div>
   );
 }
+
+export default memo(AyahDisplay);

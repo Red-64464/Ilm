@@ -59,7 +59,7 @@ const sizeClasses: Record<ButtonSize, string> = {
   lg: 'px-8 py-3.5 text-base gap-2.5 rounded-xl',
 };
 
-const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
+const ButtonInner = React.forwardRef<HTMLButtonElement, ButtonProps>(
   (
     {
       variant = 'primary',
@@ -108,6 +108,6 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   }
 );
 
-Button.displayName = 'Button';
-
+ButtonInner.displayName = 'Button';
+const Button = React.memo(ButtonInner);
 export default Button;
