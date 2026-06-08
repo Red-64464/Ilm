@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -27,13 +27,16 @@ import {
 import {
   SURAH_LIST,
   getArabicSurah,
-  getSurahTranslation,
+  getTajwidSurah,
+  getQuranComSurahTranslation,
+  getQuranComTranslationMeta,
+  getSurahTafsir,
   getTransliteration,
   getSurahAudio,
-  getAudioUrl,
-  reciterNeedsApi,
-  getTranslationKey,
+  DEFAULT_TAFSIR_RESOURCE,
+  searchQuran,
 } from '@/lib/api/quranApi';
+import type { QuranSourceBundle } from '@/lib/api/quranApi';
 import {
   generateSurahSummary,
   generateSurahQuiz,
@@ -45,6 +48,9 @@ import type {
   SurahQuizQuestion,
   SurahFlashcard,
   HifzPlanResult,
+  SurahSummaryResult,
+  ThematicExplanationResult,
+  SourceReference,
 } from '@/lib/ai/mimo';
 import dynamic from 'next/dynamic';
 import { useQuranBookmarks, useQuranMemorization, useQuranPosition, useQuranSettings } from '@/lib/quranStorage';
@@ -66,7 +72,9 @@ interface AyahData {
   arabic: string;
   transliteration: string;
   translation: string;
+  tafsir: string;
   audioUrl: string;
+  tajwid: string;
 }
 
 /** Extract the ayah number from an Arabic verse object returned by the API. */
@@ -76,6 +84,81 @@ function getAyahNumber(verse: { id?: number; verse_key?: string }, fallbackIndex
     if (part) return parseInt(part, 10);
   }
   return fallbackIndex + 1;
+}
+
+function SourceList({ sources }: { sources?: SourceReference[] }) {
+  if (!sources?.length) return null;
+  return (
+    <div className="rounded-xl p-3 space-y-2" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-subtle)' }}>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Sources</p>
+      {sources.map((source, index) => (
+        <div key={`${source.label}-${index}`} className="space-y-0.5">
+          <p className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>{source.label} · {source.source}</p>
+          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{source.detail}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AiSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2">
+      <h4 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{title}</h4>
+      {children}
+    </section>
+  );
+}
+
+function AiBullets({ items }: { items?: string[] }) {
+  if (!items?.length) return null;
+  return (
+    <ul className="space-y-2">
+      {items.map((item, index) => (
+        <li key={index} className="flex gap-2 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          <span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ background: 'var(--accent)' }} />
+          <span>{item}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function AttentionBox({ text }: { text?: string }) {
+  if (!text) return null;
+  return (
+    <div className="rounded-xl p-3 text-xs leading-relaxed" style={{ background: 'rgba(212,173,74,0.08)', border: '1px solid rgba(212,173,74,0.16)', color: 'var(--text-secondary)' }}>
+      <span className="font-semibold" style={{ color: '#d4ad4a' }}>Attention : </span>
+      {text}
+    </div>
+  );
+}
+
+function sourcesFromBundle(bundle: QuranSourceBundle | null): SourceReference[] {
+  if (!bundle) return [];
+  const sources: SourceReference[] = [
+    {
+      label: 'Texte arabe',
+      source: 'Quran.com API',
+      detail: `Sourate ${bundle.surahNumber}, texte uthmani`,
+      url: `https://quran.com/${bundle.surahNumber}`,
+    },
+    {
+      label: 'Traduction',
+      source: bundle.translation.name,
+      detail: `${bundle.translation.author} - Quran.com resource ${bundle.translation.resourceId}`,
+      url: `https://api.quran.com/api/v4/quran/translations/${bundle.translation.resourceId}?chapter_number=${bundle.surahNumber}`,
+    },
+  ];
+  if (bundle.tafsir) {
+    sources.push({
+      label: 'Tafsir',
+      source: bundle.tafsir.name,
+      detail: `${bundle.tafsir.author} - Quran.com resource ${bundle.tafsir.resourceId}`,
+      url: `https://api.quran.com/api/v4/tafsirs/${bundle.tafsir.resourceId}/by_chapter/${bundle.surahNumber}`,
+    });
+  }
+  return sources;
 }
 
 export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
@@ -98,7 +181,8 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
   const [translationFontSize, setTranslationFontSize] = useState(0.875); // rem
   const [showAiPanel, setShowAiPanel] = useState(false);
   const [aiLoading, setAiLoading] = useState<string | null>(null);
-  const [surahSummary, setSurahSummary] = useState<string | null>(null);
+  const [aiSources, setAiSources] = useState<QuranSourceBundle | null>(null);
+  const [surahSummary, setSurahSummary] = useState<SurahSummaryResult | null>(null);
   const [surahQuiz, setSurahQuiz] = useState<SurahQuizQuestion[] | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [surahFlashcards, setSurahFlashcards] = useState<SurahFlashcard[] | null>(null);
@@ -107,8 +191,7 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
   const [hifzPlan, setHifzPlan] = useState<HifzPlanResult | null>(null);
   const [hifzWeeks] = useState(4);
   const [thematicSearch, setThematicSearch] = useState('');
-  const [thematicResult, setThematicResult] = useState<{ introduction: string; verses: { surah: number; ayah: number; surahName: string; explanation: string }[]; conclusion: string } | null>(null);
-  const [basmalAnimated] = useState(true);
+  const [thematicResult, setThematicResult] = useState<ThematicExplanationResult | null>(null);
   const [tajwidEnabled, setTajwidEnabled] = useState(false);
 
   const { settings, updateSettings } = useQuranSettings();
@@ -147,35 +230,76 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
     if (!surahInfo || isNaN(surahNum)) return;
     setLoading(true);
     setError(null);
-
-    const translationKey = getTranslationKey(settings.translationLang);
-    const needsApiAudio = reciterNeedsApi(settings.reciterId);
+    setAiSources(null);
+    setSurahSummary(null);
+    setSurahQuiz(null);
+    setSurahFlashcards(null);
+    setThematicResult(null);
 
     Promise.allSettled([
       getArabicSurah(surahNum),
-      getSurahTranslation(surahNum, translationKey),
+      getTajwidSurah(surahNum),
+      getQuranComSurahTranslation(surahNum, settings.translationLang),
       getTransliteration(surahNum),
       getSurahAudio(surahNum, settings.reciterId),
+      getSurahTafsir(surahNum),
     ])
-      .then(([arabicRes, translationsRes, transliterationsRes, audioRes]) => {
+      .then(([arabicRes, tajwidRes, translationsRes, transliterationsRes, audioRes, tafsirRes]) => {
         // Arabic text is mandatory — fail if unavailable
         if (arabicRes.status === 'rejected') {
           setError('Impossible de charger cette sourate. Vérifiez votre connexion.');
           return;
         }
         const arabicVerses = arabicRes.value;
+        const tajwidVerses = tajwidRes.status === 'fulfilled' ? tajwidRes.value : [];
         const translations  = translationsRes.status  === 'fulfilled' ? translationsRes.value  : [];
         const transliterations = transliterationsRes.status === 'fulfilled' ? transliterationsRes.value : [];
         const audioUrls     = audioRes.status     === 'fulfilled' ? audioRes.value     : [];
+        const tafsirs = tafsirRes.status === 'fulfilled' ? tafsirRes.value : [];
 
-        const data: AyahData[] = arabicVerses.map((v, i) => ({
-          ayah: getAyahNumber(v, i),
-          arabic: v.text_uthmani,
-          transliteration: transliterations[i]?.text ?? '',
-          translation: (translations[i] as { translation?: string })?.translation ?? '',
-          audioUrl: audioUrls[i] || (needsApiAudio ? '' : getAudioUrl(surahNum, i + 1, settings.reciterId)),
-        }));
+        const translationMeta = getQuranComTranslationMeta(settings.translationLang);
+        const tafsirByVerse = new Map(tafsirs.map((t) => [t.verse_key, t.text]));
+        const data: AyahData[] = arabicVerses.map((v, i) => {
+          const ayahNumber = getAyahNumber(v, i);
+          const verseKey = `${surahNum}:${ayahNumber}`;
+          return {
+            ayah: ayahNumber,
+            arabic: v.text_uthmani,
+            transliteration: transliterations[i]?.text ?? '',
+            translation: translations[i]?.text ?? '',
+            tafsir: tafsirByVerse.get(verseKey) ?? '',
+            audioUrl: audioUrls[i] || '',
+            tajwid: tajwidVerses[i]?.text_uthmani_tajweed ?? '',
+          };
+        });
         setAyahs(data);
+
+        setAiSources({
+          surahNumber: surahNum,
+          surahName: surahInfo.name,
+          translation: {
+            resourceId: translationMeta.id,
+            name: translationMeta.name,
+            author: translationMeta.author,
+            language: translationMeta.language,
+          },
+          tafsir: tafsirs.length > 0 ? {
+            resourceId: DEFAULT_TAFSIR_RESOURCE.id,
+            name: DEFAULT_TAFSIR_RESOURCE.name,
+            author: DEFAULT_TAFSIR_RESOURCE.author,
+            language: DEFAULT_TAFSIR_RESOURCE.language,
+          } : undefined,
+          verses: data.map((a) => {
+            const verseKey = `${surahNum}:${a.ayah}`;
+            return {
+              verseKey,
+              ayah: a.ayah,
+              arabic: a.arabic,
+              translation: a.translation,
+              tafsir: tafsirByVerse.get(verseKey),
+            };
+          }),
+        });
       })
       .finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -288,36 +412,31 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
   };
 
   // AI handlers
-  const versesText = useMemo(
-    () => ayahs.map(a => `${a.ayah}. ${a.arabic}\n${a.translation}`).join('\n\n'),
-    [ayahs]
-  );
-
   const handleSurahSummary = async () => {
-    if (surahSummary || !surahInfo) return;
+    if (surahSummary || !aiSources) return;
     setAiLoading('summary');
     try {
-      const result = await generateSurahSummary(surahNum, surahInfo.name, versesText.slice(0, 6000));
+      const result = await generateSurahSummary(aiSources);
       setSurahSummary(result);
-    } catch { setSurahSummary('Erreur lors de la génération du résumé.'); }
+    } catch { setSurahSummary(null); }
     setAiLoading(null);
   };
 
   const handleSurahQuiz = async () => {
-    if (surahQuiz || !surahInfo) return;
+    if (surahQuiz || !aiSources) return;
     setAiLoading('quiz');
     try {
-      const result = await generateSurahQuiz(surahNum, surahInfo.name, versesText.slice(0, 6000));
+      const result = await generateSurahQuiz(aiSources);
       setSurahQuiz(result);
     } catch { setSurahQuiz([]); }
     setAiLoading(null);
   };
 
   const handleSurahFlashcards = async () => {
-    if (surahFlashcards || !surahInfo) return;
+    if (surahFlashcards || !aiSources) return;
     setAiLoading('flashcards');
     try {
-      const result = await generateSurahFlashcards(surahNum, surahInfo.name, versesText.slice(0, 6000));
+      const result = await generateSurahFlashcards(aiSources);
       setSurahFlashcards(result);
     } catch { setSurahFlashcards([]); }
     setAiLoading(null);
@@ -337,7 +456,8 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
     if (!thematicSearch.trim()) return;
     setAiLoading('thematic');
     try {
-      const result = await generateThematicExplanation(thematicSearch);
+      const search = await searchQuran(thematicSearch, settings.translationLang);
+      const result = await generateThematicExplanation(thematicSearch, search.results);
       setThematicResult(result);
     } catch { setThematicResult(null); }
     setAiLoading(null);
@@ -345,6 +465,8 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
 
   // Memoized to keep stable reference — prevents audio player from resetting on every re-render
   const audioUrls = useMemo(() => ayahs.map((a) => a.audioUrl), [ayahs]);
+  const arabicFontPct = ((settings.arabicFontSize - 1) / 2) * 100;
+  const translationFontPct = ((translationFontSize - 0.7) / 0.6) * 100;
 
   if (!surahInfo || isNaN(surahNum)) {
     return (
@@ -408,10 +530,16 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="overflow-hidden"
-            style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-subtle)' }}
+            className="overflow-hidden px-4 pt-3"
           >
-            <div className="px-4 py-3 space-y-3">
+            <div
+              className="rounded-2xl px-4 py-4 space-y-4"
+              style={{
+                background: 'rgba(8,31,27,0.96)',
+                border: '1px solid rgba(255,255,255,0.08)',
+                boxShadow: '0 20px 45px rgba(0,0,0,0.22)',
+              }}
+            >
               {/* Row 1: Quick actions */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -419,9 +547,9 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
                     onClick={() => setShowPlayer((v) => !v)}
                     className="px-3 py-1.5 rounded-xl text-xs font-medium transition-colors"
                     style={{
-                      background: showPlayer ? 'var(--accent)' : 'var(--bg-card)',
-                      color: showPlayer ? '#fff' : 'var(--text-muted)',
-                      border: '1px solid var(--border-subtle)',
+                      background: showPlayer ? 'var(--accent)' : 'rgba(255,255,255,0.04)',
+                      color: showPlayer ? '#fff' : 'var(--text-secondary)',
+                      border: '1px solid rgba(255,255,255,0.08)',
                       cursor: 'pointer',
                     }}
                   >
@@ -431,9 +559,9 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
                     onClick={() => { router.push('/quran/bookmarks'); }}
                     className="px-3 py-1.5 rounded-xl text-xs font-medium transition-colors flex items-center gap-1.5"
                     style={{
-                      background: 'var(--bg-card)',
-                      color: 'var(--text-muted)',
-                      border: '1px solid var(--border-subtle)',
+                      background: 'rgba(255,255,255,0.04)',
+                      color: 'var(--text-secondary)',
+                      border: '1px solid rgba(255,255,255,0.08)',
                       cursor: 'pointer',
                     }}
                   >
@@ -451,9 +579,14 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
               </div>
 
               {/* Row 2: Arabic font size slider */}
-              <div className="flex items-center gap-3">
-                <Type size={14} style={{ color: 'var(--text-muted)' }} />
-                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Taille arabe</span>
+              <div className="space-y-2">
+                <div className="flex items-center gap-3">
+                  <Type size={14} style={{ color: 'var(--text-muted)' }} />
+                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Taille arabe</span>
+                  <span className="ml-auto text-xs font-mono" style={{ color: '#d4ad4a' }}>
+                    {settings.arabicFontSize.toFixed(1)}x
+                  </span>
+                </div>
                 <input
                   type="range"
                   min={1}
@@ -461,18 +594,18 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
                   step={0.25}
                   value={settings.arabicFontSize}
                   onChange={(e) => updateSettings({ arabicFontSize: parseFloat(e.target.value) })}
-                  className="flex-1 h-1 rounded-full appearance-none cursor-pointer"
-                  style={{ accentColor: '#d4ad4a' }}
+                  className="w-full h-2 rounded-full appearance-none cursor-pointer"
+                  style={{
+                    accentColor: '#d4ad4a',
+                    background: `linear-gradient(90deg, #d4ad4a 0%, #d4ad4a ${arabicFontPct}%, rgba(255,255,255,0.1) ${arabicFontPct}%, rgba(255,255,255,0.1) 100%)`,
+                  }}
                 />
-                <span className="text-xs font-mono w-10 text-right" style={{ color: 'var(--text-muted)' }}>
-                  {settings.arabicFontSize.toFixed(1)}x
-                </span>
               </div>
 
               {/* Row 3: Translation language */}
               <div className="flex items-center gap-3">
                 <Globe size={14} style={{ color: 'var(--text-muted)' }} />
-                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Traduction</span>
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Traduction</span>
                 <div className="flex gap-1 ml-auto">
                   {(['fr', 'en'] as const).map((lang) => (
                     <button
@@ -480,7 +613,7 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
                       onClick={() => updateSettings({ translationLang: lang })}
                       className="px-3 py-1 rounded-lg text-xs font-medium"
                       style={{
-                        background: settings.translationLang === lang ? 'var(--accent)' : 'var(--bg-card)',
+                        background: settings.translationLang === lang ? 'var(--accent)' : 'rgba(255,255,255,0.04)',
                         color: settings.translationLang === lang ? '#fff' : 'var(--text-muted)',
                         cursor: 'pointer',
                       }}
@@ -494,12 +627,12 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
               {/* Row 4: Toggle transliteration */}
               <div className="flex items-center gap-3">
                 {settings.showTransliteration ? <Eye size={14} style={{ color: 'var(--text-muted)' }} /> : <EyeOff size={14} style={{ color: 'var(--text-muted)' }} />}
-                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Translitération</span>
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Translitération</span>
                 <button
                   onClick={() => updateSettings({ showTransliteration: !settings.showTransliteration })}
                   className="ml-auto px-3 py-1 rounded-lg text-xs font-medium"
                   style={{
-                    background: settings.showTransliteration ? 'var(--accent)' : 'var(--bg-card)',
+                    background: settings.showTransliteration ? 'var(--accent)' : 'rgba(255,255,255,0.04)',
                     color: settings.showTransliteration ? '#fff' : 'var(--text-muted)',
                     cursor: 'pointer',
                   }}
@@ -509,9 +642,14 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
               </div>
 
               {/* Row 5: Translation font size */}
-              <div className="flex items-center gap-3">
-                <Type size={14} style={{ color: 'var(--text-muted)' }} />
-                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Taille traduction</span>
+              <div className="space-y-2">
+                <div className="flex items-center gap-3">
+                  <Type size={14} style={{ color: 'var(--text-muted)' }} />
+                  <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Taille traduction</span>
+                  <span className="ml-auto text-xs font-mono" style={{ color: '#d4ad4a' }}>
+                    {translationFontSize.toFixed(1)}x
+                  </span>
+                </div>
                 <input
                   type="range"
                   min={0.7}
@@ -519,23 +657,23 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
                   step={0.05}
                   value={translationFontSize}
                   onChange={(e) => setTranslationFontSize(parseFloat(e.target.value))}
-                  className="flex-1 h-1 rounded-full appearance-none cursor-pointer"
-                  style={{ accentColor: '#d4ad4a' }}
+                  className="w-full h-2 rounded-full appearance-none cursor-pointer"
+                  style={{
+                    accentColor: '#d4ad4a',
+                    background: `linear-gradient(90deg, #d4ad4a 0%, #d4ad4a ${translationFontPct}%, rgba(255,255,255,0.1) ${translationFontPct}%, rgba(255,255,255,0.1) 100%)`,
+                  }}
                 />
-                <span className="text-xs font-mono w-10 text-right" style={{ color: 'var(--text-muted)' }}>
-                  {translationFontSize.toFixed(1)}x
-                </span>
               </div>
 
               {/* Row 6: Focus mode */}
               <div className="flex items-center gap-3">
                 <Focus size={14} style={{ color: 'var(--text-muted)' }} />
-                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Mode focus (arabe seul)</span>
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Mode focus (arabe seul)</span>
                 <button
                   onClick={() => setFocusMode(v => !v)}
                   className="ml-auto px-3 py-1 rounded-lg text-xs font-medium"
                   style={{
-                    background: focusMode ? 'rgba(212,173,74,0.2)' : 'var(--bg-card)',
+                    background: focusMode ? 'rgba(212,173,74,0.2)' : 'rgba(255,255,255,0.04)',
                     color: focusMode ? '#d4ad4a' : 'var(--text-muted)',
                     cursor: 'pointer',
                   }}
@@ -547,12 +685,12 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
               {/* Row 6b: Tajwid mode */}
               <div className="flex items-center gap-3">
                 <span className="text-sm" style={{ color: 'var(--text-muted)' }}>🎨</span>
-                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Mode tajwid (couleurs)</span>
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Mode tajwid (couleurs)</span>
                 <button
                   onClick={() => setTajwidEnabled(v => !v)}
                   className="ml-auto px-3 py-1 rounded-lg text-xs font-medium"
                   style={{
-                    background: tajwidEnabled ? 'rgba(46,158,140,0.2)' : 'var(--bg-card)',
+                    background: tajwidEnabled ? 'rgba(46,158,140,0.2)' : 'rgba(255,255,255,0.04)',
                     color: tajwidEnabled ? 'var(--accent)' : 'var(--text-muted)',
                     cursor: 'pointer',
                   }}
@@ -599,60 +737,39 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
         </div>
       )}
 
-      {/* Decorative banner */}
-      <div
-        className="px-4 py-4 text-center relative overflow-hidden"
-        style={{
-          background: 'linear-gradient(135deg, rgba(212,173,74,0.1) 0%, rgba(46,158,140,0.06) 100%)',
-          borderBottom: '1px solid rgba(212,173,74,0.08)',
-        }}
-      >
-        <div className="absolute inset-0 opacity-5">
-          <svg width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <pattern id="pattern-surah" x="0" y="0" width="30" height="30" patternUnits="userSpaceOnUse">
-                <circle cx="15" cy="15" r="1" fill="#d4ad4a" />
-                <polygon points="15,2 17,11 26,11 19,17 21,26 15,21 9,26 11,17 4,11 13,11" fill="none" stroke="#d4ad4a" strokeWidth="0.5" />
-              </pattern>
-            </defs>
-            <rect width="100%" height="100%" fill="url(#pattern-surah)" />
-          </svg>
-        </div>
-
-        <p
-          className="font-arabic text-3xl font-bold relative"
-          style={{ color: '#d4ad4a', direction: 'rtl', lineHeight: '1.8' }}
+      {/* Surah intro */}
+      <section className="px-4 pt-5 sm:pt-6">
+        <div
+          className="rounded-2xl px-5 py-5 sm:px-6"
+          style={{
+            background: 'rgba(12,36,32,0.72)',
+            border: '1px solid rgba(255,255,255,0.07)',
+            boxShadow: '0 18px 42px rgba(0,0,0,0.18)',
+          }}
         >
-          {surahInfo.nameAr}
-        </p>
-        <p className="text-sm font-medium mt-1 relative" style={{ color: 'var(--text-secondary)' }}>
-          {surahInfo.name}
-        </p>
-        <p className="text-xs mt-0.5 relative" style={{ color: 'var(--text-muted)' }}>
-          {surahInfo.revelationType === 'Meccan' ? 'Mecquoise' : 'Médinoise'} • {surahInfo.ayahCount} versets
-        </p>
+          <div className="flex items-start justify-between gap-5">
+            <div className="min-w-0">
+              <p className="text-xs font-medium uppercase tracking-[0.18em]" style={{ color: 'var(--accent)' }}>
+                Sourate {surahNum}
+              </p>
+              <h2 className="mt-2 text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {surahInfo.name}
+              </h2>
+              <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
+                {surahInfo.revelationType === 'Meccan' ? 'Mecquoise' : 'Médinoise'} • {surahInfo.ayahCount} versets • Juz {surahInfo.juzStart}
+              </p>
+            </div>
 
-        {/* Animated Bismillah (except At-Tawbah, surah 9) */}
-        {surahNum !== 9 && basmalAnimated && (
-          <motion.p
-            initial={{ opacity: 0, scale: 0.85, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] as const }}
-            className="font-arabic text-lg mt-3 relative"
-            style={{ color: 'var(--text-secondary)', direction: 'rtl', lineHeight: '2' }}
-          >
-            بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ
-          </motion.p>
-        )}
-        {surahNum !== 9 && !basmalAnimated && (
-          <p
-            className="font-arabic text-lg mt-3 relative"
-            style={{ color: 'var(--text-secondary)', direction: 'rtl', lineHeight: '2' }}
-          >
-            بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ
-          </p>
-        )}
-      </div>
+            <p
+              className="font-arabic text-3xl sm:text-4xl font-bold text-right shrink-0"
+              style={{ color: 'var(--text-primary)', direction: 'rtl', lineHeight: '1.4' }}
+            >
+              {surahInfo.nameAr}
+            </p>
+          </div>
+
+        </div>
+      </section>
 
       {/* Listen-only mode overlay */}
       <AnimatePresence>
@@ -783,12 +900,26 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
 
               {/* Summary result */}
               {surahSummary && (
-                <div className="rounded-xl p-3" style={{ background: 'rgba(46,158,140,0.06)', borderLeft: '3px solid var(--accent)' }}>
+                <div className="rounded-2xl p-4 space-y-4" style={{ background: 'rgba(46,158,140,0.06)', border: '1px solid rgba(46,158,140,0.18)', borderLeft: '3px solid var(--accent)' }}>
                   <div className="flex items-center gap-1.5 mb-2">
                     <MessageSquare size={12} style={{ color: 'var(--accent)' }} />
                     <span className="text-xs font-medium" style={{ color: 'var(--accent)' }}>Résumé de la sourate</span>
                   </div>
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{surahSummary}</p>
+                  <AiSection title="Vue generale">
+                    <div className="space-y-2">
+                      {surahSummary.overview.map((paragraph, index) => (
+                        <p key={index} className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{paragraph}</p>
+                      ))}
+                    </div>
+                  </AiSection>
+                  <AiSection title="Points cles">
+                    <AiBullets items={surahSummary.keyPoints} />
+                  </AiSection>
+                  <AiSection title="A retenir">
+                    <AiBullets items={surahSummary.takeaways} />
+                  </AiSection>
+                  <AttentionBox text={surahSummary.attention} />
+                  <SourceList sources={sourcesFromBundle(aiSources)} />
                 </div>
               )}
 
@@ -829,10 +960,16 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
                         })}
                       </div>
                       {quizAnswers[qi] !== undefined && (
-                        <p className="text-[10px] italic pl-2" style={{ color: 'var(--text-muted)' }}>{q.explanation}</p>
+                        <div className="pl-2 space-y-1">
+                          <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>{q.explanation}</p>
+                          {q.sourceRefs?.length ? (
+                            <p className="text-[10px]" style={{ color: '#d4ad4a' }}>Source : {q.sourceRefs.join(', ')}</p>
+                          ) : null}
+                        </div>
                       )}
                     </div>
                   ))}
+                  <SourceList sources={sourcesFromBundle(aiSources)} />
                 </div>
               )}
 
@@ -864,9 +1001,15 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
                         <p className="text-xs italic" style={{ color: 'var(--accent)' }}>{surahFlashcards[flashcardIndex]?.transliteration}</p>
                         <p className="text-sm font-medium mt-1" style={{ color: 'var(--text-primary)' }}>{surahFlashcards[flashcardIndex]?.meaning}</p>
                         <p className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>{surahFlashcards[flashcardIndex]?.context}</p>
+                        {surahFlashcards[flashcardIndex]?.sourceRef && (
+                          <p className="text-[10px] mt-2" style={{ color: '#d4ad4a' }}>Source : {surahFlashcards[flashcardIndex]?.sourceRef}</p>
+                        )}
                       </>
                     )}
                   </button>
+                  <div className="mt-3">
+                    <SourceList sources={sourcesFromBundle(aiSources)} />
+                  </div>
                 </div>
               )}
 
@@ -890,6 +1033,7 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
                       <p className="text-[10px] italic" style={{ color: 'var(--text-muted)' }}>{week.tip}</p>
                     </div>
                   ))}
+                  <SourceList sources={hifzPlan.sources} />
                 </div>
               )}
 
@@ -909,10 +1053,19 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
                       style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', cursor: 'pointer' }}
                     >
                       <span className="text-[10px] font-medium" style={{ color: '#d4ad4a' }}>{v.surahName} {v.surah}:{v.ayah}</span>
+                      {v.arabic && (
+                        <p className="font-arabic text-lg mt-2 text-right" style={{ color: 'var(--text-primary)', direction: 'rtl', lineHeight: 1.8 }}>{v.arabic}</p>
+                      )}
+                      {v.translation && (
+                        <p className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>{v.translation}</p>
+                      )}
                       <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>{v.explanation}</p>
+                      <p className="text-[10px] mt-1" style={{ color: '#d4ad4a' }}>Source : {v.sourceRef}</p>
                     </button>
                   ))}
                   <p className="text-xs italic" style={{ color: 'var(--text-muted)' }}>{thematicResult.conclusion}</p>
+                  <AttentionBox text={thematicResult.attention} />
+                  <SourceList sources={thematicResult.sources} />
                 </div>
               )}
             </div>
@@ -956,8 +1109,11 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
               surah={surahNum}
               ayah={ayahData.ayah}
               arabic={ayahData.arabic}
+              tajwid={ayahData.tajwid}
               transliteration={focusMode ? '' : ayahData.transliteration}
               translation={focusMode ? '' : ayahData.translation}
+              sourceTafsir={ayahData.tafsir}
+              tafsirSourceLabel={`${DEFAULT_TAFSIR_RESOURCE.name} - ${DEFAULT_TAFSIR_RESOURCE.author} (Quran.com)`}
               audioUrl={ayahData.audioUrl}
               isBookmarked={isBookmarked(surahNum, ayahData.ayah)}
               isMemorized={isAyahMemorized(surahNum, ayahData.ayah)}
@@ -968,7 +1124,6 @@ export default function SurahDetailClient({ surah }: SurahDetailClientProps) {
               onPlay={handleAyahPlay}
               arabicFontSize={settings.arabicFontSize}
               showTransliteration={!focusMode && settings.showTransliteration}
-              tafsirLang={settings.translationLang}
               ayahRef={getAyahRef(ayahData.ayah)}
               translationFontSize={translationFontSize}
               tajwidEnabled={tajwidEnabled}

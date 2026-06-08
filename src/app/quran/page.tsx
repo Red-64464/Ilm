@@ -17,11 +17,106 @@ import type { QuranSearchResult } from '@/lib/api/quranApi';
 import { useQuranMemorization, useQuranPosition } from '@/lib/quranStorage';
 
 const tabs = [
-  { id: 'surah', label: 'Sourate', icon: <BookOpen size={14} /> },
+  { id: 'surah', label: 'Sourates', icon: <BookOpen size={14} /> },
   { id: 'juz', label: 'Juz', icon: <Moon size={14} /> },
   { id: 'hifz', label: 'Mémorisation', icon: <Star size={14} /> },
   { id: 'search', label: 'Recherche', icon: <SearchCode size={14} /> },
 ];
+
+const LATIN_ARTICLES = new Set(['al', 'el', 'as', 'ash', 'an', 'ar', 'at', 'ad', 'az', 'adh', 'ath']);
+
+function normalizeSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[إأآا]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/['’`-]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function withoutLatinArticle(value: string): string {
+  const parts = normalizeSearchText(value).split(' ').filter(Boolean);
+  return LATIN_ARTICLES.has(parts[0]) ? parts.slice(1).join(' ') : parts.join(' ');
+}
+
+function withoutArabicArticle(value: string): string {
+  return normalizeSearchText(value)
+    .split(' ')
+    .map((part) => part.startsWith('ال') ? part.slice(2) : part)
+    .join(' ')
+    .trim();
+}
+
+function compact(value: string): string {
+  return value.replace(/\s+/g, '');
+}
+
+function fuzzyDistanceLimit(value: string): number {
+  if (value.length >= 7) return 2;
+  if (value.length >= 4) return 1;
+  return 0;
+}
+
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a) return b.length;
+  if (!b) return a.length;
+
+  const previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  const current = Array.from({ length: b.length + 1 }, () => 0);
+
+  for (let i = 1; i <= a.length; i++) {
+    current[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      current[j] = Math.min(
+        current[j - 1] + 1,
+        previous[j] + 1,
+        previous[j - 1] + cost,
+      );
+    }
+    previous.splice(0, previous.length, ...current);
+  }
+
+  return previous[b.length];
+}
+
+function surahMatchesSearch(
+  surah: (typeof SURAH_LIST)[number],
+  rawQuery: string,
+): boolean {
+  const query = normalizeSearchText(rawQuery);
+  if (!query) return true;
+
+  const queryCompact = compact(query);
+  const candidates = [
+    String(surah.number),
+    normalizeSearchText(surah.name),
+    withoutLatinArticle(surah.name),
+    normalizeSearchText(surah.nameAr),
+    withoutArabicArticle(surah.nameAr),
+  ].filter(Boolean);
+
+  return candidates.some((candidate) => {
+    const candidateCompact = compact(candidate);
+    const candidateWords = candidate.split(' ').filter(Boolean);
+    const fuzzyLimit = fuzzyDistanceLimit(queryCompact);
+    const includesMatch = candidate.includes(query) || candidateCompact.includes(queryCompact);
+    const wordMatch = query.split(' ').every((word) => candidateWords.some((candidateWord) => candidateWord.includes(word)));
+    const fuzzyMatch = fuzzyLimit > 0 && candidateWords.some((candidateWord) => (
+      Math.abs(candidateWord.length - queryCompact.length) <= fuzzyLimit
+      && levenshtein(compact(candidateWord), queryCompact) <= fuzzyLimit
+    ));
+
+    return includesMatch || wordMatch || fuzzyMatch;
+  });
+}
 
 export default function QuranPage() {
   const [activeTab, setActiveTab] = useState('surah');
@@ -38,13 +133,7 @@ export default function QuranPage() {
 
   const filtered = useMemo(() => {
     if (!search.trim()) return SURAH_LIST;
-    const q = search.toLowerCase();
-    return SURAH_LIST.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.nameAr.includes(q) ||
-        String(s.number).includes(q)
-    );
+    return SURAH_LIST.filter((s) => surahMatchesSearch(s, search));
   }, [search]);
 
   const navigateToSurah = (n: number) => {
@@ -64,16 +153,17 @@ export default function QuranPage() {
   const positionSurah = SURAH_LIST[position.surahNumber - 1];
 
   return (
-    <div className="min-h-screen pb-24" style={{ background: 'var(--bg-base)' }}>
+    <div className="min-h-screen pb-28 pt-4 sm:pt-6" style={{ background: 'var(--bg-base)' }}>
       {/* Decorative header */}
       <div
-        className="relative overflow-hidden"
+        className="relative overflow-hidden rounded-[2rem]"
         style={{
-          background: 'linear-gradient(135deg, rgba(212,173,74,0.12) 0%, rgba(46,158,140,0.08) 100%)',
-          borderBottom: '1px solid rgba(212,173,74,0.1)',
+          background: 'linear-gradient(145deg, rgba(15,46,41,0.96) 0%, rgba(9,26,23,0.98) 58%, rgba(6,18,15,1) 100%)',
+          borderBottom: '1px solid rgba(212,173,74,0.12)',
+          boxShadow: '0 18px 55px rgba(0,0,0,0.22)',
         }}
       >
-        <div className="absolute inset-0 opacity-5">
+        <div className="absolute inset-0 opacity-[0.05]">
           <svg width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <pattern id="islamic-grid" x="0" y="0" width="40" height="40" patternUnits="userSpaceOnUse">
@@ -86,13 +176,31 @@ export default function QuranPage() {
           </svg>
         </div>
 
+        <div className="hidden">
         <PageHeader
           title="📖 Le Coran"
           subtitle="القرآن الكريم"
         />
+        </div>
+
+        <div className="relative z-10 px-5 py-8 text-center sm:px-8 sm:py-10">
+          <p className="font-arabic text-4xl leading-[1.4] sm:text-5xl" style={{ color: '#efe9dd', direction: 'rtl' }}>
+            القرآن الكريم
+          </p>
+          <h1 className="mt-2 text-sm font-semibold uppercase tracking-[0.22em]" style={{ color: '#d4ad4a' }}>
+            Le Coran
+          </h1>
+          <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Lis, recherche et reprends ta récitation dans une interface plus calme.
+          </p>
+          <div className="mx-auto mt-6 h-px max-w-[14rem]" style={{ background: 'linear-gradient(90deg, transparent, rgba(212,173,74,0.5), transparent)' }} />
+          <p className="mt-6 font-arabic text-2xl leading-[1.8]" style={{ color: '#d4ad4a', direction: 'rtl' }}>
+            بِسْمِ اللهِ الرَّحْمٰنِ الرَّحِيمِ
+          </p>
+        </div>
 
         {/* Bismillah */}
-        <div className="px-4 pb-4 text-center">
+        <div className="hidden">
           <p
             className="font-arabic text-xl"
             style={{ color: '#d4ad4a', direction: 'rtl', letterSpacing: '0.05em' }}
@@ -104,17 +212,20 @@ export default function QuranPage() {
 
       {/* Resume reading banner */}
       {hasPosition && positionSurah && (
-        <div className="px-4 pt-3">
+        <div className="px-5 pt-6 sm:px-8 lg:px-10">
           <button
             onClick={() => { router.push(`/quran/${position.surahNumber}`); }}
-            className="w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-colors"
+            className="w-full flex items-center gap-4 px-4 py-4 rounded-2xl transition-colors"
             style={{
-              background: 'rgba(46,158,140,0.08)',
+              background: 'linear-gradient(135deg, rgba(46,158,140,0.12), rgba(12,36,32,0.92))',
               border: '1px solid rgba(46,158,140,0.15)',
+              boxShadow: 'var(--shadow-card)',
               cursor: 'pointer',
             }}
           >
-            <BookOpenCheck size={18} style={{ color: 'var(--accent)' }} />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" style={{ background: 'rgba(46,158,140,0.12)' }}>
+              <BookOpenCheck size={19} style={{ color: 'var(--accent)' }} />
+            </div>
             <div className="flex-1 text-left">
               <p className="text-xs font-medium" style={{ color: 'var(--accent)' }}>
                 Reprendre la lecture
@@ -130,10 +241,10 @@ export default function QuranPage() {
 
       {/* Tabs */}
       <div
-        className="sticky top-0 z-30 px-4 py-3"
+        className="sticky top-0 z-30 px-5 py-3 sm:px-8 lg:px-10"
         style={{ background: 'rgba(6,18,15,0.95)', backdropFilter: 'blur(12px)', borderBottom: '1px solid var(--border-subtle)' }}
       >
-        <div className="flex gap-1 rounded-2xl p-1" style={{ background: 'var(--bg-secondary)' }}>
+        <div className="grid grid-cols-4 gap-1 rounded-2xl p-1" style={{ background: 'var(--bg-secondary)' }}>
           {tabs.map((tab) => (
             <button
               key={tab.id}
@@ -141,7 +252,7 @@ export default function QuranPage() {
               setActiveTab(tab.id);
               if (tab.id !== 'search') { setSearchResults([]); setSearchTotal(0); }
             }}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-medium transition-all"
+              className="flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-1 py-2.5 text-[11px] font-medium transition-all sm:text-xs"
               style={{
                 background: activeTab === tab.id ? 'var(--bg-elevated)' : 'transparent',
                 color: activeTab === tab.id ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -155,13 +266,13 @@ export default function QuranPage() {
         </div>
       </div>
 
-      <div className="px-4 pt-4 space-y-4">
+      <div className="px-5 pt-5 space-y-5 sm:px-8 lg:px-10">
         {activeTab === 'surah' && (
           <>
             {/* Search */}
             <div
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl"
-              style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
+              className="flex items-center gap-2 px-4 py-3 rounded-2xl"
+              style={{ background: 'rgba(12,36,32,0.78)', border: '1px solid var(--border-subtle)' }}
             >
               <Search size={16} style={{ color: 'var(--text-muted)' }} />
               <input
@@ -175,7 +286,7 @@ export default function QuranPage() {
             </div>
 
             {/* Surah list — minimal stagger for mobile performance */}
-            <div className="space-y-2">
+            <div className="space-y-3">
               {filtered.map((surah) => (
                 <div key={surah.number}>
                   <SurahCard

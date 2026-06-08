@@ -102,7 +102,7 @@ const Sidebar = memo(function Sidebar({ onOpenInstallGuide }: { onOpenInstallGui
       {/* Brand */}
       <Link href="/" className="flex items-center gap-3 px-7 py-7 hover:opacity-80 transition-opacity">
         <div className="relative h-10 w-10 shrink-0">
-          <Image src="/logo.webp" alt="Ilmify" fill className="object-contain" />
+          <Image src="/logo.webp" alt="Ilmify" fill sizes="40px" className="object-contain" />
         </div>
         <div>
           <span className="text-lg font-bold tracking-tight" style={{ color: 'var(--accent)' }}>

@@ -1,5 +1,7 @@
 // MiMo (Xiaomi) — seul modèle IA. mimo-v2.5 (rapide) pour les tâches simples,
 // mimo-v2.5-pro (puissant) pour la génération et l'analyse complexe.
+import type { QuranSearchResult, QuranSourceBundle } from '@/lib/api/quranApi';
+
 const MIMO_FAST = 'mimo-v2.5';
 const MIMO_PRO = 'mimo-v2.5-pro';
 
@@ -1263,6 +1265,7 @@ export type SurahQuizQuestion = {
   options: string[];
   correctIndex: number;
   explanation: string;
+  sourceRefs?: string[];
 };
 
 export type SurahFlashcard = {
@@ -1270,6 +1273,7 @@ export type SurahFlashcard = {
   transliteration: string;
   meaning: string;
   context: string;
+  sourceRef?: string;
 };
 
 export type HifzPlanResult = {
@@ -1277,44 +1281,195 @@ export type HifzPlanResult = {
   versesPerDay: number;
   advice: string;
   weeks: { week: number; verses: string; tip: string }[];
+  sources?: SourceReference[];
 };
 
-export async function generateSurahSummary(
-  surahNumber: number,
-  surahName: string,
-  versesText: string,
-): Promise<string> {
-  const prompt = `Voici les versets de la sourate ${surahNumber} (${surahName}) :\n\n${versesText}\n\nRédige un résumé concis et pédagogique de cette sourate en français. Mentionne les thèmes principaux, le contexte de révélation si pertinent, et les leçons clés. Maximum 300 mots.`;
+export type SourceReference = {
+  label: string;
+  source: string;
+  detail: string;
+  url?: string;
+};
 
-  return await callMiMo(
-    [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
-    false, MIMO_PRO, 2, 1024,
+export type SurahSummaryResult = {
+  overview: string[];
+  keyPoints: string[];
+  takeaways: string[];
+  attention: string;
+  sources: SourceReference[];
+};
+
+export type ThematicExplanationResult = {
+  introduction: string;
+  verses: {
+    surah: number;
+    ayah: number;
+    surahName: string;
+    arabic: string;
+    translation: string;
+    explanation: string;
+    sourceRef: string;
+  }[];
+  conclusion: string;
+  attention: string;
+  sources: SourceReference[];
+};
+
+const ISLAMIC_SOURCE_LOCK_PROMPT = `Tu es un assistant de mise en forme pour une application islamique.
+
+REGLES NON NEGOCIABLES :
+- Tu dois utiliser UNIQUEMENT les sources fournies dans le message utilisateur.
+- Tu n'as pas le droit d'ajouter un hadith, une cause de revelation, un avis juridique, une regle religieuse ou une explication absente des sources.
+- Si une information n'est pas confirmee par les sources fournies, ecris exactement : "Je ne peux pas confirmer avec les sources disponibles."
+- Ne presente jamais une deduction comme une certitude religieuse.
+- Cite toujours les sources fournies dans le champ sources.
+- Redige en francais clair, structure, sans emoji dans le contenu religieux.
+- Quand un JSON est demande, reponds uniquement en JSON valide, sans markdown.`;
+
+function buildSurahSourceText(source: QuranSourceBundle, maxChars = 10000): string {
+  const verses = source.verses
+    .map((v) => [
+      `Reference : ${v.verseKey}`,
+      `Arabe Quran.com : ${v.arabic}`,
+      `Traduction ${source.translation.name} : ${v.translation}`,
+      v.tafsir ? `Tafsir ${source.tafsir?.name || ''} : ${v.tafsir.slice(0, 1400)}` : 'Tafsir : non disponible pour ce verset.',
+    ].join('\n'))
+    .join('\n\n');
+
+  return truncateContent(
+    [
+      `Sourate : ${source.surahNumber} (${source.surahName})`,
+      'Source texte arabe : Quran.com Uthmani',
+      `Source traduction : ${source.translation.name} (${source.translation.author})`,
+      source.tafsir ? `Source tafsir : ${source.tafsir.name} (${source.tafsir.author})` : 'Source tafsir : non disponible',
+      '',
+      verses,
+    ].join('\n'),
+    maxChars,
   );
 }
 
+function buildSourceReferences(source: QuranSourceBundle): SourceReference[] {
+  const refs: SourceReference[] = [
+    {
+      label: 'Texte arabe',
+      source: 'Quran.com API',
+      detail: `Sourate ${source.surahNumber}, texte uthmani`,
+      url: `https://quran.com/${source.surahNumber}`,
+    },
+    {
+      label: 'Traduction',
+      source: source.translation.name,
+      detail: `${source.translation.author} - Quran.com resource ${source.translation.resourceId}`,
+      url: `https://api.quran.com/api/v4/quran/translations/${source.translation.resourceId}?chapter_number=${source.surahNumber}`,
+    },
+  ];
+
+  if (source.tafsir) {
+    refs.push({
+      label: 'Tafsir',
+      source: source.tafsir.name,
+      detail: `${source.tafsir.author} - Quran.com resource ${source.tafsir.resourceId}`,
+      url: `https://api.quran.com/api/v4/tafsirs/${source.tafsir.resourceId}/by_chapter/${source.surahNumber}`,
+    });
+  }
+
+  return refs;
+}
+
+function fallbackSummary(source: QuranSourceBundle): SurahSummaryResult {
+  return {
+    overview: ['Je ne peux pas confirmer avec les sources disponibles.'],
+    keyPoints: source.verses.slice(0, 4).map((v) => `${v.verseKey} : ${v.translation}`),
+    takeaways: ['Lis le texte arabe, la traduction et le tafsir affiches dans les sources avant de tirer une conclusion.'],
+    attention: 'Ce bloc est une aide de lecture. Pour une question de croyance, de jurisprudence ou de pratique, refere-toi a une personne de science qualifiee.',
+    sources: buildSourceReferences(source),
+  };
+}
+
+function withSourceRefs<T extends { sources?: SourceReference[] }>(result: T, source: QuranSourceBundle): T {
+  return { ...result, sources: result.sources?.length ? result.sources : buildSourceReferences(source) };
+}
+
+export async function generateSurahSummary(
+  source: QuranSourceBundle,
+): Promise<SurahSummaryResult> {
+  const prompt = `A partir du dossier de sources ci-dessous, redige un resume structure de la sourate.
+
+IMPORTANT :
+- Base-toi uniquement sur les sources fournies.
+- Si le tafsir ne confirme pas une information, ne l'ajoute pas.
+- Ne donne pas de contexte de revelation sauf s'il est explicitement present dans le tafsir fourni.
+
+DOSSIER DE SOURCES :
+${buildSurahSourceText(source, 12000)}
+
+Reponds en JSON strict :
+{
+  "overview": ["2 a 4 paragraphes courts, bases sur les sources"],
+  "keyPoints": ["4 a 7 points principaux, bases sur les sources"],
+  "takeaways": ["2 a 4 enseignements prudents, bases sur les sources"],
+  "attention": "phrase de prudence si necessaire",
+  "sources": []
+}`;
+
+  try {
+    const raw = await callMiMo(
+      [{ role: 'system', content: ISLAMIC_SOURCE_LOCK_PROMPT }, { role: 'user', content: prompt }],
+      true, MIMO_PRO, 2, 2200,
+    );
+    return withSourceRefs(JSON.parse(extractJsonFromText(raw)) as SurahSummaryResult, source);
+  } catch {
+    return fallbackSummary(source);
+  }
+}
+
 export async function generateSurahQuiz(
-  surahNumber: number,
-  surahName: string,
-  versesText: string,
+  source: QuranSourceBundle,
 ): Promise<SurahQuizQuestion[]> {
-  const prompt = `Voici les versets de la sourate ${surahNumber} (${surahName}) :\n\n${versesText}\n\nGénère 5 questions de quiz à choix multiple basées UNIQUEMENT sur le contenu de ces versets.\n\nRéponds en JSON :\n[{ "question": "...", "options": ["A", "B", "C", "D"], "correctIndex": 0, "explanation": "..." }]`;
+  const prompt = `Genere 5 questions de quiz a choix multiple basees uniquement sur ce dossier de sources.
+
+DOSSIER DE SOURCES :
+${buildSurahSourceText(source, 9000)}
+
+Regles :
+- Chaque question doit etre verifiable dans les versets, la traduction ou le tafsir fournis.
+- L'explication doit citer au moins une reference de verset dans sourceRefs.
+- N'ajoute aucune information religieuse absente des sources.
+
+Reponds en JSON strict :
+[
+  { "question": "...", "options": ["A", "B", "C", "D"], "correctIndex": 0, "explanation": "...", "sourceRefs": ["1:1"] }
+]`;
 
   const raw = await callMiMo(
-    [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
+    [{ role: 'system', content: ISLAMIC_SOURCE_LOCK_PROMPT }, { role: 'user', content: prompt }],
     false, MIMO_PRO, 2, 2048,
   );
   return JSON.parse(extractJsonArrayFromText(stripCodeFences(raw)));
 }
 
 export async function generateSurahFlashcards(
-  surahNumber: number,
-  surahName: string,
-  versesText: string,
+  source: QuranSourceBundle,
 ): Promise<SurahFlashcard[]> {
-  const prompt = `Voici les versets de la sourate ${surahNumber} (${surahName}) :\n\n${versesText}\n\nGénère 8 flashcards de vocabulaire/concepts clés tirés de ces versets.\n\nRéponds en JSON :\n[{ "arabic": "mot arabe", "transliteration": "translittération", "meaning": "sens en français", "context": "contexte dans la sourate" }]`;
+  const prompt = `Genere 8 flashcards basees uniquement sur ce dossier de sources.
+
+DOSSIER DE SOURCES :
+${buildSurahSourceText(source, 9000)}
+
+Regles :
+- arabic doit venir du texte arabe fourni.
+- meaning et context doivent etre verifiables dans la traduction ou le tafsir fournis.
+- Si tu n'es pas certain d'une translitteration, mets une chaine vide.
+- N'invente aucune signification.
+
+Reponds en JSON strict :
+[
+  { "arabic": "mot arabe exact", "transliteration": "", "meaning": "sens base sur les sources", "context": "contexte base sur les sources", "sourceRef": "1:1" }
+]`;
 
   const raw = await callMiMo(
-    [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
+    [{ role: 'system', content: ISLAMIC_SOURCE_LOCK_PROMPT }, { role: 'user', content: prompt }],
     false, MIMO_PRO, 2, 2048,
   );
   return JSON.parse(extractJsonArrayFromText(stripCodeFences(raw)));
@@ -1327,23 +1482,81 @@ export async function generateHifzPlan(
   weeks: number,
 ): Promise<HifzPlanResult> {
   const versesPerDay = Math.ceil(totalVerses / (weeks * 7));
-  const prompt = `Plan hifz : Sourate ${surahNumber} (${surahName}), ${totalVerses} versets, ${weeks} semaines, ~${versesPerDay} versets/jour.\n\nJSON strict (tips max 80 chars chacun) :\n{ "totalVerses": ${totalVerses}, "versesPerDay": ${versesPerDay}, "advice": "conseil court", "weeks": [{ "week": 1, "verses": "1-${versesPerDay * 7}", "tip": "..." }] }`;
+  const prompt = `Plan hifz purement organisationnel.
+
+Sources disponibles :
+- Quran.com metadata : Sourate ${surahNumber} (${surahName}), ${totalVerses} versets.
+
+Contraintes :
+- Ne donne aucune affirmation religieuse.
+- Fais seulement un planning de memorisation.
+- Conseils pratiques uniquement : regularite, revision, ecoute, repetition.
+
+JSON strict (tips max 80 caracteres chacun) :
+{ "totalVerses": ${totalVerses}, "versesPerDay": ${versesPerDay}, "advice": "conseil court", "weeks": [{ "week": 1, "verses": "1-${versesPerDay * 7}", "tip": "..." }] }`;
 
   const raw = await callMiMo(
-    [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
+    [{ role: 'system', content: ISLAMIC_SOURCE_LOCK_PROMPT }, { role: 'user', content: prompt }],
     true, MIMO_FAST, 2, 4000,
   );
-  return JSON.parse(extractJsonFromText(raw));
+  const result = JSON.parse(extractJsonFromText(raw)) as HifzPlanResult;
+  return {
+    ...result,
+    sources: [{
+      label: 'Metadonnees',
+      source: 'Quran.com API',
+      detail: `Sourate ${surahNumber}, ${totalVerses} versets`,
+      url: `https://quran.com/${surahNumber}`,
+    }],
+  };
 }
 
 export async function generateThematicExplanation(
   query: string,
-): Promise<{ introduction: string; verses: { surah: number; ayah: number; surahName: string; explanation: string }[]; conclusion: string }> {
-  const prompt = `L'utilisateur recherche des versets coraniques sur le thème : "${query}".\n\nÀ partir de tes connaissances du Coran, trouve 3 à 5 versets pertinents et explique le lien avec le thème.\n\nRéponds en JSON :\n{ "introduction": "introduction du thème", "verses": [{ "surah": 2, "ayah": 255, "surahName": "Al-Baqara", "explanation": "explication du lien" }], "conclusion": "conclusion" }`;
+  searchResults: QuranSearchResult[],
+): Promise<ThematicExplanationResult> {
+  const candidates = searchResults.slice(0, 6);
+  const sourceText = candidates.map((r) => [
+    `Reference : ${r.verseKey}`,
+    `Sourate : ${r.surahName}`,
+    `Arabe Quran.com : ${r.text}`,
+    `Traduction ${r.translationSource || 'Quran.com'} : ${r.translation || 'Non disponible'}`,
+  ].join('\n')).join('\n\n');
+
+  const prompt = `L'utilisateur recherche : "${query}".
+
+Voici les seuls resultats autorises, obtenus depuis la recherche Quran.com :
+${sourceText || 'Aucun resultat Quran.com disponible.'}
+
+Regles :
+- N'utilise que ces resultats.
+- Ne propose aucun autre verset.
+- Explique seulement le lien visible dans le texte arabe/traduction fournis.
+- Si les resultats ne suffisent pas, dis-le clairement.
+
+Reponds en JSON strict :
+{
+  "introduction": "...",
+  "verses": [
+    { "surah": 2, "ayah": 153, "surahName": "Al-Baqarah", "arabic": "...", "translation": "...", "explanation": "...", "sourceRef": "2:153" }
+  ],
+  "conclusion": "...",
+  "attention": "phrase de prudence",
+  "sources": []
+}`;
 
   const raw = await callMiMo(
-    [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
+    [{ role: 'system', content: ISLAMIC_SOURCE_LOCK_PROMPT }, { role: 'user', content: prompt }],
     true, MIMO_PRO, 2, 2048,
   );
-  return JSON.parse(extractJsonFromText(raw));
+  const parsed = JSON.parse(extractJsonFromText(raw)) as ThematicExplanationResult;
+  return {
+    ...parsed,
+    sources: parsed.sources?.length ? parsed.sources : [{
+      label: 'Recherche coranique',
+      source: 'Quran.com Search API',
+      detail: `Requete : ${query}`,
+      url: `https://api.quran.com/api/v4/search?q=${encodeURIComponent(query)}&language=fr`,
+    }],
+  };
 }

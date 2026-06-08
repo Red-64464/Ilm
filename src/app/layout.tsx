@@ -3,13 +3,7 @@ import localFont from "next/font/local";
 import { Inter, Playfair_Display, Amiri } from "next/font/google";
 import Script from "next/script";
 import AppShell from "@/components/layout/AppShell";
-import { APP_THEMES, themeToCssVars } from "@/lib/themes";
 import "./globals.css";
-
-// Script bloquant (avant paint) qui applique le thème sauvegardé pour éviter
-// tout flash de couleurs au chargement. Source unique : themeToCssVars.
-const THEME_VAR_MAP = Object.fromEntries(APP_THEMES.map((t) => [t.id, themeToCssVars(t)]));
-const themeInitScript = `(function(){try{var m=${JSON.stringify(THEME_VAR_MAP)};var id=localStorage.getItem('ilmify-theme')||'default';var v=m[id]||m['default'];var s=document.documentElement.style;for(var k in v){s.setProperty(k,v[k]);}}catch(e){}})();`;
 
 const geistSans = localFont({
   src: "../../public/fonts/GeistVF.woff2",
@@ -73,13 +67,13 @@ export default function RootLayout({
   return (
     <html
       lang="fr"
+      suppressHydrationWarning
+      data-scroll-behavior="smooth"
       className={`${geistSans.variable} ${geistMono.variable} ${inter.variable} ${playfair.variable} ${amiri.variable} h-full antialiased`}
     >
       <head>
         <link rel="icon" href="/logo.webp" type="image/png" />
         <link rel="apple-touch-icon" href="/logo.webp" />
-        {/* Anti-flash : applique le thème sauvegardé avant le premier rendu */}
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="pattern-bg min-h-full flex flex-col">
         <AppShell>{children}</AppShell>

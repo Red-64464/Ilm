@@ -37,16 +37,17 @@ export default function SurahCard({
       whileTap={{ scale: 0.98 }}
       transition={{ type: 'spring' as const, stiffness: 400, damping: 25 }}
       onClick={onClick}
-      className="w-full text-left flex items-center gap-3 px-4 py-3 rounded-2xl transition-colors"
+      className="w-full text-left flex items-center gap-4 px-4 py-4 rounded-2xl transition-colors"
       style={{
-        background: 'var(--bg-card)',
+        background: 'rgba(12,36,32,0.78)',
         border: '1px solid var(--border-subtle)',
+        boxShadow: '0 8px 26px rgba(0,0,0,0.12)',
         cursor: 'pointer',
       }}
     >
       {/* Surah number badge */}
       <div
-        className="flex-shrink-0 w-10 h-10 rounded-xl flex items-center justify-center text-sm font-bold"
+        className="flex-shrink-0 w-11 h-11 rounded-2xl flex items-center justify-center text-sm font-bold"
         style={{
           background: 'linear-gradient(135deg, rgba(212,173,74,0.15), rgba(212,173,74,0.05))',
           border: '1px solid rgba(212,173,74,0.2)',
@@ -58,18 +59,18 @@ export default function SurahCard({
 
       {/* Main content */}
       <div className="flex-1 min-w-0">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-3">
           <span className="font-semibold text-sm truncate" style={{ color: 'var(--text-primary)' }}>
             {name}
           </span>
           <span
-            className="font-arabic text-base flex-shrink-0"
-            style={{ color: 'var(--text-primary)', direction: 'rtl' }}
+            className="font-arabic text-xl flex-shrink-0"
+            style={{ color: '#efe9dd', direction: 'rtl' }}
           >
             {nameAr}
           </span>
         </div>
-        <div className="flex items-center gap-2 mt-0.5">
+        <div className="flex flex-wrap items-center gap-2 mt-1.5">
           <span
             className="text-xs px-2 py-0.5 rounded-full"
             style={{

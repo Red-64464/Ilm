@@ -141,6 +141,7 @@ export default function SplashScreen({ onDone }: { onDone: () => void }) {
                     src="/logo.webp"
                     alt="Ilmify"
                     fill
+                    sizes="(max-width: 640px) 64px, 80px"
                     className="object-contain drop-shadow-lg"
                     priority
                   />

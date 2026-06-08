@@ -4,18 +4,21 @@ const QURANENC_BASE = 'https://quranenc.com/api/v1';
 const QURAN_COM_BASE = 'https://api.quran.com/api/v4';
 const ALQURAN_CLOUD_BASE = 'https://api.alquran.cloud/v1';
 
-// --- Available reciters ---
-// Audio sources verified 2026-06-07:
-//   verses.quran.com   → Alafasy, Shatri, Sudais, Shuraym
-//   everyayah.com      → Abdul_Basit_Murattal_192kbps, Yasser_Ad-Dussary_128kbps
-// Luhaidan & Saad Al-Ghamdi have no per-verse CDN → replaced by Sudais & Shuraym.
+// --- Available Quran.com ayah-by-ayah reciters ---
+// IDs come from /resources/recitations. Keep this list aligned with Quran.com.
 export const RECITERS = [
-  { id: 7,  name: 'Mishary Rashid Alafasy',    nameAr: 'مشاري راشد العفاسي',      style: 'Murattal' },
-  { id: 1,  name: 'Abdul Basit Abdul Samad',   nameAr: 'عبد الباسط عبد الصمد',    style: 'Murattal' },
-  { id: 4,  name: 'Abu Bakr Al-Shatri',        nameAr: 'أبو بكر الشاطري',         style: 'Murattal' },
-  { id: 3,  name: 'Abdurrahmaan As-Sudais',    nameAr: 'عبدالرحمن السديس',        style: 'Murattal' },
-  { id: 12, name: 'Yasser Al-Dosari',          nameAr: 'ياسر الدوسري',            style: 'Murattal' },
-  { id: 10, name: "Sa'ud Ash-Shuraym",         nameAr: 'سعود الشريم',             style: 'Murattal' },
+  { id: 7,  name: 'Mishary Rashid Alafasy',       nameAr: 'مشاري راشد العفاسي',      style: 'Murattal' },
+  { id: 2,  name: 'Abdul Basit Abdul Samad',      nameAr: 'عبد الباسط عبد الصمد',    style: 'Murattal' },
+  { id: 1,  name: 'Abdul Basit Abdul Samad',      nameAr: 'عبد الباسط عبد الصمد',    style: 'Mujawwad' },
+  { id: 3,  name: 'Abdurrahman As-Sudais',        nameAr: 'عبد الرحمن السديس',       style: 'Murattal' },
+  { id: 4,  name: 'Abu Bakr Al-Shatri',           nameAr: 'أبو بكر الشاطري',         style: 'Murattal' },
+  { id: 5,  name: 'Hani Ar-Rifai',                nameAr: 'هاني الرفاعي',            style: 'Murattal' },
+  { id: 6,  name: 'Mahmoud Khalil Al-Husary',     nameAr: 'محمود خليل الحصري',       style: 'Murattal' },
+  { id: 12, name: 'Mahmoud Khalil Al-Husary',     nameAr: 'محمود خليل الحصري',       style: 'Muallim' },
+  { id: 9,  name: 'Mohamed Siddiq Al-Minshawi',   nameAr: 'محمد صديق المنشاوي',      style: 'Murattal' },
+  { id: 8,  name: 'Mohamed Siddiq Al-Minshawi',   nameAr: 'محمد صديق المنشاوي',      style: 'Mujawwad' },
+  { id: 10, name: "Sa'ud Ash-Shuraym",            nameAr: 'سعود الشريم',             style: 'Murattal' },
+  { id: 11, name: 'Mohamed Al-Tablawi',           nameAr: 'محمد الطبلاوي',           style: 'Murattal' },
 ];
 
 // --- Surah metadata (local, lightweight) ---
@@ -199,6 +202,91 @@ export interface QuranComVerse {
   text_uthmani: string;
 }
 
+export interface QuranComTajwidVerse {
+  id: number;
+  verse_key: string;
+  text_uthmani_tajweed: string;
+}
+
+export interface QuranComTranslationVerse {
+  resource_id: number;
+  text: string;
+}
+
+export interface QuranComTafsirVerse {
+  id?: number;
+  resource_id: number;
+  verse_key: string;
+  text: string;
+  resource_name?: string;
+  slug?: string;
+}
+
+export interface QuranSourceVerse {
+  verseKey: string;
+  ayah: number;
+  arabic: string;
+  translation: string;
+  tafsir?: string;
+}
+
+export interface QuranSourceBundle {
+  surahNumber: number;
+  surahName: string;
+  translation: {
+    resourceId: number;
+    name: string;
+    author: string;
+    language: string;
+  };
+  tafsir?: {
+    resourceId: number;
+    name: string;
+    author: string;
+    language: string;
+  };
+  verses: QuranSourceVerse[];
+}
+
+const QURAN_COM_TRANSLATIONS: Record<'fr' | 'en', { id: number; name: string; author: string; language: string }> = {
+  fr: { id: 31, name: 'Muhammad Hamidullah', author: 'Muhammad Hamidullah', language: 'french' },
+  en: { id: 20, name: 'Saheeh International', author: 'Saheeh International', language: 'english' },
+};
+
+export const DEFAULT_TAFSIR_RESOURCE = {
+  id: 169,
+  name: 'Ibn Kathir (Abridged)',
+  author: 'Hafiz Ibn Kathir',
+  language: 'english',
+};
+
+function decodeBasicHtmlEntities(text: string): string {
+  return text
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+export function stripQuranHtml(html: string): string {
+  return decodeBasicHtmlEntities(
+    html
+      .replace(/<sup[^>]*>[\s\S]*?<\/sup>/gi, '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|h1|h2|h3|li)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim(),
+  );
+}
+
+export function getQuranComTranslationMeta(lang: 'fr' | 'en' = 'fr') {
+  return QURAN_COM_TRANSLATIONS[lang] || QURAN_COM_TRANSLATIONS.fr;
+}
+
 export async function getArabicVerse(surah: number, ayah: number): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -228,6 +316,70 @@ export async function getArabicSurah(surah: number): Promise<QuranComVerse[]> {
   return result;
 }
 
+export async function getTajwidSurah(surah: number): Promise<QuranComTajwidVerse[]> {
+  const key = `${surah}:tajwid`;
+  const cached = cacheGet<QuranComTajwidVerse[]>(key);
+  if (cached) return cached;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  const res = await fetch(
+    `${QURAN_COM_BASE}/quran/verses/uthmani_tajweed?chapter_number=${surah}`,
+    { signal: controller.signal },
+  ).finally(() => clearTimeout(timer));
+  if (!res.ok) throw new Error(`Quran.com Tajwid API error: ${res.status}`);
+  const data = await res.json();
+  const result: QuranComTajwidVerse[] = data.verses || [];
+  cacheSet(key, result);
+  return result;
+}
+
+export async function getQuranComSurahTranslation(
+  surah: number,
+  lang: 'fr' | 'en' = 'fr',
+): Promise<QuranComTranslationVerse[]> {
+  const meta = getQuranComTranslationMeta(lang);
+  const key = `${surah}:qurancom-translation:${meta.id}`;
+  const cached = cacheGet<QuranComTranslationVerse[]>(key);
+  if (cached) return cached;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  const res = await fetch(
+    `${QURAN_COM_BASE}/quran/translations/${meta.id}?chapter_number=${surah}`,
+    { signal: controller.signal },
+  ).finally(() => clearTimeout(timer));
+  if (!res.ok) throw new Error(`Quran.com Translation API error: ${res.status}`);
+  const data = await res.json();
+  const result: QuranComTranslationVerse[] = (data.translations || []).map((item: QuranComTranslationVerse) => ({
+    resource_id: item.resource_id,
+    text: stripQuranHtml(item.text || ''),
+  }));
+  cacheSet(key, result);
+  return result;
+}
+
+export async function getSurahTafsir(
+  surah: number,
+  tafsirId = DEFAULT_TAFSIR_RESOURCE.id,
+): Promise<QuranComTafsirVerse[]> {
+  const key = `${surah}:tafsir:${tafsirId}`;
+  const cached = cacheGet<QuranComTafsirVerse[]>(key);
+  if (cached) return cached;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  const res = await fetch(
+    `${QURAN_COM_BASE}/tafsirs/${tafsirId}/by_chapter/${surah}`,
+    { signal: controller.signal },
+  ).finally(() => clearTimeout(timer));
+  if (!res.ok) throw new Error(`Quran.com Tafsir API error: ${res.status}`);
+  const data = await res.json();
+  const result: QuranComTafsirVerse[] = (data.tafsirs || []).map((item: QuranComTafsirVerse) => ({
+    ...item,
+    text: stripQuranHtml(item.text || ''),
+  }));
+  cacheSet(key, result);
+  return result;
+}
+
 // --- Direct per-verse CDN audio (no API calls) ---
 // All sources verified complete (surah 1:1 → 114:6) on 2026-06-07.
 //
@@ -236,12 +388,18 @@ export async function getArabicSurah(surah: number): Promise<QuranComVerse[]> {
 // mirrors.quranicaudio.com/everyayah format: /everyayah/{ReciterFolder}/{SSS}{AAA}.mp3
 
 const AUDIO_CDN: Record<number, (sss: string, aaa: string) => string> = {
-  7:  (s, a) => `https://verses.quran.com/Alafasy/mp3/${s}${a}.mp3`,
-  1:  (s, a) => `https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/${s}${a}.mp3`,
-  4:  (s, a) => `https://verses.quran.com/Shatri/mp3/${s}${a}.mp3`,
+  1:  (s, a) => `https://verses.quran.com/AbdulBaset/Mujawwad/mp3/${s}${a}.mp3`,
+  2:  (s, a) => `https://verses.quran.com/AbdulBaset/Murattal/mp3/${s}${a}.mp3`,
   3:  (s, a) => `https://verses.quran.com/Sudais/mp3/${s}${a}.mp3`,
-  12: (s, a) => `https://mirrors.quranicaudio.com/everyayah/Yasser_Ad-Dussary_128kbps/${s}${a}.mp3`,
+  4:  (s, a) => `https://verses.quran.com/Shatri/mp3/${s}${a}.mp3`,
+  5:  (s, a) => `https://verses.quran.com/Rifai/mp3/${s}${a}.mp3`,
+  6:  (s, a) => `https://mirrors.quranicaudio.com/everyayah/Husary_64kbps/${s}${a}.mp3`,
+  7:  (s, a) => `https://verses.quran.com/Alafasy/mp3/${s}${a}.mp3`,
+  8:  (s, a) => `https://verses.quran.com/Minshawi/Mujawwad/mp3/${s}${a}.mp3`,
+  9:  (s, a) => `https://verses.quran.com/Minshawi/Murattal/mp3/${s}${a}.mp3`,
   10: (s, a) => `https://verses.quran.com/Shuraym/mp3/${s}${a}.mp3`,
+  11: (s, a) => `https://mirrors.quranicaudio.com/everyayah/Mohammad_al_Tablaway_128kbps/${s}${a}.mp3`,
+  12: (s, a) => `https://mirrors.quranicaudio.com/everyayah/Husary_Muallim_128kbps/${s}${a}.mp3`,
 };
 
 function pad3(n: number): string {
@@ -258,6 +416,13 @@ export function getAudioUrl(surah: number, ayah: number, reciterId = 7): string 
 /** All reciters use CDN directly — no API needed. */
 export function reciterNeedsApi(_reciterId: number): boolean {
   return false;
+}
+
+function normalizeQuranAudioUrl(url: string): string {
+  if (!url) return '';
+  if (url.startsWith('https://') || url.startsWith('http://')) return url;
+  if (url.startsWith('//')) return `https:${url}`;
+  return `https://verses.quran.com/${url}`;
 }
 
 // --- Al-Quran Cloud: get transliteration for a surah ---
@@ -356,19 +521,43 @@ export async function getTafsir(surah: number, ayah: number, tafsirId = 169): Pr
     ).finally(() => clearTimeout(timer));
     if (!res.ok) return '';
     const data = await res.json();
-    return data.tafsir?.text || '';
+    return stripQuranHtml(data.tafsir?.text || '');
   } catch {
     return '';
   }
 }
 
-/** Build per-verse audio URL list for a full surah — synchronous, no API needed. */
-export function getSurahAudio(surah: number, reciterId = 7): string[] {
-  const surahData = SURAH_LIST.find((s) => s.number === surah);
-  if (!surahData) return [];
-  return Array.from({ length: surahData.ayahCount }, (_, i) =>
-    getAudioUrl(surah, i + 1, reciterId)
-  );
+interface QuranComAudioFile {
+  verse_key: string;
+  url: string;
+}
+
+/** Get per-verse audio URLs from Quran.com for a full surah. */
+export async function getSurahAudio(surah: number, reciterId = 7): Promise<string[]> {
+  const key = `${surah}:audio:${reciterId}`;
+  const cached = cacheGet<string[]>(key);
+  if (cached) return cached;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  const res = await fetch(
+    `${QURAN_COM_BASE}/recitations/${reciterId}/by_chapter/${surah}`,
+    { signal: controller.signal },
+  ).finally(() => clearTimeout(timer));
+  if (!res.ok) throw new Error(`Quran.com Recitation API error: ${res.status}`);
+
+  const data = await res.json();
+  const audioFiles: QuranComAudioFile[] = data.audio_files || [];
+  const result = audioFiles
+    .sort((a, b) => {
+      const aAyah = Number(a.verse_key.split(':')[1] || 0);
+      const bAyah = Number(b.verse_key.split(':')[1] || 0);
+      return aAyah - bAyah;
+    })
+    .map((audio) => normalizeQuranAudioUrl(audio.url));
+
+  cacheSet(key, result);
+  return result;
 }
 
 // --- Translation key mapping for QuranEnc ---
@@ -387,6 +576,8 @@ export interface QuranSearchResult {
   surah: number;
   ayah: number;
   text: string;
+  translation: string;
+  translationSource: string;
   highlightedText: string;
   surahName: string;
   surahNameAr: string;
@@ -394,20 +585,27 @@ export interface QuranSearchResult {
 
 export async function searchQuran(query: string, language = 'fr', page = 1): Promise<{ results: QuranSearchResult[]; totalResults: number; totalPages: number }> {
   try {
-    const langCode = language === 'fr' ? 45 : 131; // QuranEnc resource IDs for translations
     const res = await fetch(
-      `${QURAN_COM_BASE}/search?q=${encodeURIComponent(query)}&size=20&page=${page}&language=${langCode}`
+      `${QURAN_COM_BASE}/search?q=${encodeURIComponent(query)}&size=20&page=${page}&language=${encodeURIComponent(language)}`
     );
     if (!res.ok) throw new Error(`Search API error: ${res.status}`);
     const data = await res.json();
-    const results: QuranSearchResult[] = (data.search?.results || []).map((r: { verse_key: string; text: string; highlighted?: string }) => {
+    const results: QuranSearchResult[] = (data.search?.results || []).map((r: {
+      verse_key: string;
+      text: string;
+      highlighted?: string;
+      translations?: { text?: string; name?: string; language_name?: string }[];
+    }) => {
       const [s, a] = r.verse_key.split(':').map(Number);
       const surahInfo = SURAH_LIST[s - 1];
+      const translation = r.translations?.[0];
       return {
         verseKey: r.verse_key,
         surah: s,
         ayah: a,
         text: r.text,
+        translation: stripQuranHtml(translation?.text || ''),
+        translationSource: translation?.name || '',
         highlightedText: r.highlighted || r.text,
         surahName: surahInfo?.name || `Sourate ${s}`,
         surahNameAr: surahInfo?.nameAr || '',

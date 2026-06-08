@@ -177,6 +177,22 @@ export default function HomePage() {
   }, [user]);
 
   const DailyIcon = daily ? typeIcons[daily.type] || Star : Star;
+  const continueHref = recentTopics[0]
+    ? `/topics/${recentTopics[0].id}`
+    : readingBooks[0]
+      ? `/library/${readingBooks[0].id}`
+      : '/courses';
+  const continueTitle = recentTopics[0]?.title || readingBooks[0]?.title || 'Découvrir un cours';
+  const continueMeta = recentTopics[0]
+    ? 'Dernier topic modifié'
+    : readingBooks[0]
+      ? `Lecture en cours · ${readingBooks[0].author}`
+      : 'Commence par une leçon guidée';
+  const dashboardStats = [
+    { label: streak <= 1 ? 'jour de suite' : 'jours de suite', value: streak, icon: Flame, color: '#f2a83b' },
+    { label: 'quiz aujourd’hui', value: todayStats.quiz, icon: Brain, color: '#7c8cff' },
+    { label: 'cartes révisées', value: todayStats.flashcard, icon: Layers, color: '#45c6b6' },
+  ];
 
   // If not logged in, show welcome screen
   if (!isLoading && !user) {
@@ -188,7 +204,7 @@ export default function HomePage() {
         transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] as const }}
       >
         <div className="relative mb-6 h-24 w-24">
-          <Image src="/logo.webp" alt="Ilmify" fill className="object-contain" priority />
+          <Image src="/logo.webp" alt="Ilmify" fill sizes="96px" className="object-contain" priority />
         </div>
         <h1 className="text-3xl font-bold font-heading tracking-tight mb-2" style={{ color: '#d4ad4a' }}>
           Ilmify
@@ -247,17 +263,18 @@ export default function HomePage() {
 
   return (
     <motion.div
-      className="space-y-10 py-6 pb-10"
+      className="space-y-7 py-5 pb-28 sm:py-8 lg:pb-12"
       variants={stagger}
       initial={isFirstLoad.current ? 'hidden' : 'visible'}
       animate="visible"
     >
       {/* ===== Hero ===== */}
       <motion.section variants={fadeUp} className="relative">
-        <div className="relative overflow-hidden rounded-3xl p-6 sm:p-8"
+        <div className="relative overflow-hidden rounded-2xl p-6 sm:p-8"
           style={{
-            background: 'linear-gradient(135deg, var(--bg-card) 0%, var(--bg-elevated) 100%)',
-            boxShadow: 'var(--shadow-elevated), var(--shadow-glow-green)',
+            background: 'linear-gradient(145deg, rgba(15,46,41,0.96) 0%, rgba(9,26,23,0.98) 58%, rgba(6,18,15,1) 100%)',
+            boxShadow: '0 18px 55px rgba(0,0,0,0.26)',
+            border: '1px solid rgba(212,173,74,0.1)',
           }}
         >
           {/* Subtle ambient glow */}
@@ -271,14 +288,13 @@ export default function HomePage() {
           />
 
           <div className="relative z-10">
-            <h1 className="text-2xl sm:text-3xl font-bold font-heading tracking-tight mb-2"
-              style={{ color: '#d4ad4a' }}
+            <h1 className="text-[1.7rem] sm:text-4xl font-bold font-heading tracking-tight mb-2"
+              style={{ color: 'var(--text-primary)' }}
             >
-              As-salamu alaykum{user ? `, ${user.displayName}` : ''}
+              السلام عليكم{user ? `، ${user.displayName}` : ''}
             </h1>
             <p className="text-sm sm:text-base max-w-md leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              Bienvenue sur <span style={{ color: 'var(--accent)' }} className="font-semibold">Ilmify</span>, votre espace
-              de savoir islamique.
+              Reprends ton apprentissage avec un espace plus clair, plus calme et plus utile.
             </p>
           </div>
         </div>
@@ -293,15 +309,61 @@ export default function HomePage() {
         />
       </motion.section>
 
+      {/* ===== Continue Learning ===== */}
+      <motion.section variants={fadeUp}>
+        <Link href={continueHref} className="group block">
+          <div
+            className="relative overflow-hidden rounded-2xl p-6 sm:p-7"
+            style={{
+              background: 'linear-gradient(135deg, rgba(12,36,32,0.94), rgba(9,26,23,0.98))',
+              border: '1px solid rgba(212,173,74,0.12)',
+              boxShadow: '0 12px 38px rgba(0,0,0,0.22)',
+            }}
+          >
+            <div
+              className="absolute inset-x-0 top-0 h-px"
+              style={{ background: 'linear-gradient(90deg, transparent, rgba(212,173,74,0.45), transparent)' }}
+            />
+            <div
+              className="absolute right-0 top-0 h-32 w-40 opacity-20"
+              style={{
+                backgroundImage: 'linear-gradient(30deg, rgba(212,173,74,0.35) 1px, transparent 1px), linear-gradient(150deg, rgba(46,158,140,0.25) 1px, transparent 1px)',
+                backgroundSize: '28px 28px',
+                maskImage: 'linear-gradient(135deg, black, transparent 72%)',
+              }}
+            />
+            <div className="relative flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em]" style={{ color: '#d4ad4a' }}>
+                  Continuer l&apos;apprentissage
+                </p>
+                <h2 className="mt-3 font-heading text-2xl font-bold leading-tight sm:text-3xl" style={{ color: 'var(--text-primary)' }}>
+                  {continueTitle}
+                </h2>
+                <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+                  {continueMeta}
+                </p>
+              </div>
+              <div
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-transform group-hover:translate-x-1"
+                style={{ background: 'rgba(212,173,74,0.12)', color: '#d4ad4a' }}
+              >
+                <ChevronRight size={21} />
+              </div>
+            </div>
+          </div>
+        </Link>
+      </motion.section>
+
       {/* ===== Daily Reminder ===== */}
       {(daily || dailyLoading || dailyError) && (
         <motion.section variants={fadeUp}>
           <div
-            className="relative overflow-hidden rounded-2xl p-6"
+            className="relative overflow-hidden rounded-2xl p-5 sm:p-6"
             style={{
-              background: 'linear-gradient(135deg, rgba(196,154,61,0.06) 0%, var(--bg-card) 50%, rgba(26,122,107,0.04) 100%)',
-              boxShadow: 'var(--shadow-card), var(--shadow-glow-gold)',
-              border: '1px solid rgba(196,154,61,0.08)',
+              background: 'rgba(9,26,23,0.78)',
+              boxShadow: 'var(--shadow-card)',
+              border: '1px solid var(--border-subtle)',
             }}
           >
             {dailyLoading ? (
@@ -368,7 +430,7 @@ export default function HomePage() {
       {/* ===== Learning Stats ===== */}
       {user && (
         <motion.section variants={fadeUp}>
-          <SectionHeader title="Mes stats" />
+          <SectionHeader title="Progression" />
           <div className="grid grid-cols-3 gap-3 mt-5">
             {dashboardLoading ? (
               <>
@@ -379,38 +441,38 @@ export default function HomePage() {
             ) : (
               <>
                 <div
-                  className="rounded-2xl p-4 text-center"
+                  className="rounded-2xl p-4 text-left"
                   style={{
-                    background: 'linear-gradient(135deg, rgba(245,158,11,0.08), rgba(245,158,11,0.03))',
+                    background: 'rgba(255,255,255,0.025)',
                     border: '1px solid rgba(245,158,11,0.1)',
                   }}
                 >
-                  <Flame size={22} className="mx-auto mb-2" style={{ color: '#f59e0b' }} />
+                  <Flame size={20} className="mb-3" style={{ color: '#f59e0b' }} />
                   <p className="text-2xl font-bold" style={{ color: '#f59e0b' }}>{streak}</p>
                   <p className="text-[10px] font-medium mt-0.5" style={{ color: 'var(--text-muted)' }}>
                     {streak <= 1 ? 'jour' : 'jours'} de suite
                   </p>
                 </div>
                 <div
-                  className="rounded-2xl p-4 text-center"
+                  className="rounded-2xl p-4 text-left"
                   style={{
-                    background: 'linear-gradient(135deg, rgba(99,102,241,0.08), rgba(99,102,241,0.03))',
+                    background: 'rgba(255,255,255,0.025)',
                     border: '1px solid rgba(99,102,241,0.1)',
                   }}
                 >
-                  <Brain size={22} className="mx-auto mb-2" style={{ color: '#6366f1' }} />
-                  <p className="text-2xl font-bold" style={{ color: '#6366f1' }}>{todayStats.quiz}</p>
+                  <Brain size={20} className="mb-3" style={{ color: '#7c8cff' }} />
+                  <p className="text-2xl font-bold" style={{ color: '#7c8cff' }}>{todayStats.quiz}</p>
                   <p className="text-[10px] font-medium mt-0.5" style={{ color: 'var(--text-muted)' }}>Quiz aujourd&apos;hui</p>
                 </div>
                 <div
-                  className="rounded-2xl p-4 text-center"
+                  className="rounded-2xl p-4 text-left"
                   style={{
-                    background: 'linear-gradient(135deg, rgba(46,158,140,0.08), rgba(46,158,140,0.03))',
+                    background: 'rgba(255,255,255,0.025)',
                     border: '1px solid rgba(46,158,140,0.1)',
                   }}
                 >
-                  <Layers size={22} className="mx-auto mb-2" style={{ color: '#2e9e8c' }} />
-                  <p className="text-2xl font-bold" style={{ color: '#2e9e8c' }}>{todayStats.flashcard}</p>
+                  <Layers size={20} className="mb-3" style={{ color: '#45c6b6' }} />
+                  <p className="text-2xl font-bold" style={{ color: '#45c6b6' }}>{todayStats.flashcard}</p>
                   <p className="text-[10px] font-medium mt-0.5" style={{ color: 'var(--text-muted)' }}>Cartes révisées</p>
                 </div>
               </>
@@ -426,25 +488,27 @@ export default function HomePage() {
           {quickLinks.map((link) => (
             <Link key={link.href} href={link.href}>
               <motion.div
-                whileHover={{ y: -3, scale: 1.02 }}
+                whileHover={{ y: -2 }}
                 whileTap={{ scale: 0.97 }}
                 transition={{ type: 'spring' as const, stiffness: 400, damping: 20 }}
-                className="rounded-2xl p-4 text-center transition-all duration-200"
+                className="flex min-h-24 flex-col justify-between rounded-2xl p-4 text-left transition-all duration-200"
                 style={{
-                  background: link.gradient,
-                  boxShadow: 'var(--shadow-card)',
+                  background: 'rgba(12,36,32,0.72)',
                   border: '1px solid var(--border-subtle)',
                 }}
               >
                 <div
-                  className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl"
-                  style={{ background: `${link.color}15` }}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl"
+                  style={{ background: `${link.color}12` }}
                 >
-                  <link.icon size={22} style={{ color: link.color }} strokeWidth={1.8} />
+                  <link.icon size={20} style={{ color: link.color }} strokeWidth={1.8} />
                 </div>
-                <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {link.label}
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {link.label}
+                  </span>
+                  <ChevronRight size={14} style={{ color: 'var(--text-muted)' }} />
+                </div>
               </motion.div>
             </Link>
           ))}
