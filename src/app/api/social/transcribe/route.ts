@@ -2,10 +2,14 @@
 // Uses the reliable public-API resolvers to get a direct media URL,
 // downloads a chunk (up to 20 MB), and sends it to Groq Whisper with
 // segment-level timestamps. Falls back to yt-dlp if needed.
+//
+// Accepts an optional `mediaUrl` field in the body — if provided and from a
+// known CDN host, skips resolution entirely (avoids running yt-dlp twice).
 import { NextRequest, NextResponse } from 'next/server';
 import { parseSocialUrl } from '@/lib/social/platforms';
 import { resolveSocialMedia } from '@/lib/social/resolvers';
 import { checkRateLimit, getRateLimitKey, rateLimitResponse } from '@/lib/rateLimit';
+import { translateWithGroqLlm } from '@/lib/ai/translators';
 import type { TranscriptSegment } from '@/types';
 
 export const runtime = 'nodejs';
@@ -14,13 +18,37 @@ export const maxDuration = 120;
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024; // 20MB (Groq limit ~25MB)
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
+// Same allowlist as media-proxy — only trust CDN hosts we know
+const ALLOWED_CDN_HOSTS = [
+  'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com',
+  'muscdn.com', 'byteoversea.com', 'byteimg.com',
+  'cdninstagram.com', 'fbcdn.net',
+  'twimg.com', 'video.twimg.com',
+  'ytimg.com', 'googlevideo.com',
+  'tikwm.com',
+];
+
+function isAllowedCdnUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    // Scheme must be https
+    if (u.protocol !== 'https:') return false;
+    // Strip trailing dot (DNS allows it, we don't need it)
+    const host = u.hostname.toLowerCase().replace(/\.$/, '');
+    // Anchored suffix check — prevents "evil-tiktokcdn.com" from matching "tiktokcdn.com"
+    return ALLOWED_CDN_HOSTS.some((h) => host === h || host.endsWith('.' + h));
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(req: NextRequest): Promise<NextResponse> {
   // Strict rate limit: this route downloads up to 20 MB of audio + calls Groq Whisper
   const rlKey = getRateLimitKey(req, 'transcribe', req.headers.get('authorization'));
   const rl = checkRateLimit(rlKey, { max: 5, windowMs: 60_000 });
   if (!rl.allowed) return rateLimitResponse(rl.retryAfter) as NextResponse;
 
-  let body: { url?: string };
+  let body: { url?: string; mediaUrl?: string };
   try {
     body = await req.json();
   } catch {
@@ -36,20 +64,36 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!groqKey) return NextResponse.json({ error: 'GROQ_API_KEY non configurée' }, { status: 500 });
 
   try {
-    // 1. Resolve a direct media/audio URL via public APIs first
-    const audioInfo = await getAudioSource(parsed.canonicalUrl, parsed.platform, parsed.externalId);
+    let audioInfo: { url: string; mimeType: string; ext: string; source: string } | null = null;
+
+    // If the caller already resolved the media URL (from import step), use it directly
+    // to avoid running the resolver (and potentially yt-dlp) a second time.
+    const preResolved = (body.mediaUrl || '').trim();
+    if (preResolved && isAllowedCdnUrl(preResolved)) {
+      const ext = preResolved.includes('.webm') ? 'webm' : 'mp4';
+      const mime = ext === 'webm' ? 'video/webm' : 'video/mp4';
+      audioInfo = { url: preResolved, mimeType: mime, ext, source: 'pre-resolved' };
+    } else {
+      audioInfo = await getAudioSource(parsed.canonicalUrl, parsed.platform, parsed.externalId);
+    }
+
     if (!audioInfo) {
       return NextResponse.json({ error: 'Impossible d\'extraire l\'audio de cette vidéo' }, { status: 502 });
     }
 
-    // 2. Download (range-limited)
+    // Download (range-limited)
     const audioRes = await fetch(audioInfo.url, {
       headers: {
         'User-Agent': UA,
         Range: `bytes=0-${MAX_AUDIO_BYTES - 1}`,
         Referer: refererFor(parsed.platform),
       },
+      signal: AbortSignal.timeout(30_000),
     });
+    // Re-validate after redirects — fetch follows them transparently but audioRes.url is the final URL
+    if (audioRes.redirected && !isAllowedCdnUrl(audioRes.url)) {
+      return NextResponse.json({ error: 'Redirection CDN non autorisée' }, { status: 502 });
+    }
     if (!audioRes.ok && audioRes.status !== 206) {
       return NextResponse.json({ error: `Téléchargement audio échoué (${audioRes.status})` }, { status: 502 });
     }
@@ -58,10 +102,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ error: 'Audio trop petit / invalide' }, { status: 502 });
     }
 
-    // 3. Groq Whisper verbose_json with segment timestamps
+    // Groq Whisper verbose_json with segment timestamps
     const form = new FormData();
     form.append('file', new Blob([audioBuffer], { type: audioInfo.mimeType }), `audio.${audioInfo.ext}`);
-    form.append('model', 'whisper-large-v3-turbo');
+    form.append('model', 'whisper-large-v3');
     form.append('response_format', 'verbose_json');
     form.append('timestamp_granularities[]', 'segment');
 
@@ -69,6 +113,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       method: 'POST',
       headers: { Authorization: `Bearer ${groqKey}` },
       body: form,
+      signal: AbortSignal.timeout(60_000),
     });
 
     if (!whisperRes.ok) {
@@ -91,10 +136,25 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       text: s.text.trim(),
     }));
 
+    const detectedLang = data.language || 'auto';
+
+    // Translate to French with Groq LLaMA (same key, free tier, 4-6× faster than MiMo)
+    // Skip if already French or no segments
+    let frenchSegments: TranscriptSegment[] | undefined;
+    if (detectedLang !== 'fr' && segments.length > 0) {
+      try {
+        frenchSegments = await translateWithGroqLlm(segments, 'français', detectedLang);
+      } catch (err) {
+        console.warn('[transcribe] Groq LLM translation failed:', err);
+      }
+    }
+
     return NextResponse.json({
       text: (data.text || '').trim(),
-      language: data.language || 'auto',
+      language: detectedLang,
       segments,
+      frenchSegments,
+      frenchText: frenchSegments?.map((s) => s.text).join(' '),
       source: audioInfo.source,
     });
   } catch (err) {
@@ -130,17 +190,22 @@ async function getAudioSource(
     return { url: resolved.mediaUrl, mimeType: mime, ext, source: resolved.source };
   }
 
-  // 2. Fallback: yt-dlp
+  // 2. Fallback: yt-dlp with timeout
   try {
     const mod = await import('youtube-dl-exec');
     const youtubedl = (mod as unknown as { default: typeof import('youtube-dl-exec').default }).default
       ?? (mod as unknown as typeof import('youtube-dl-exec').default);
-    const info = (await youtubedl(url, {
+
+    const infoPromise = youtubedl(url, {
       dumpSingleJson: true,
       noCheckCertificates: true,
       noWarnings: true,
       preferFreeFormats: true,
-    })) as unknown as Record<string, unknown>;
+    });
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('yt-dlp timeout (20s)')), 20_000),
+    );
+    const info = (await Promise.race([infoPromise, timeoutPromise])) as unknown as Record<string, unknown>;
 
     const formats = (info.formats as Array<Record<string, unknown>>) || [];
 

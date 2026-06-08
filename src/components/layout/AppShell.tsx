@@ -102,11 +102,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           {children}
         </div>
       </main>
-      {showNav && (
-        <div style={{ viewTransitionName: 'bottom-nav' }}>
-          <BottomNav />
-        </div>
-      )}
+      {showNav && <BottomNav />}
       <InstallGuide isOpen={showGuide} onClose={closeGuide} />
     </>
   );

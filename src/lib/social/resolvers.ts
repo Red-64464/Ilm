@@ -22,14 +22,20 @@ export interface ResolvedMedia {
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
+function fetchWithTimeout(url: string, init?: RequestInit, ms = 8000): Promise<Response> {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+}
+
 // ─────────────────────────────────────────────────────────
 // TikTok — tikwm.com
 // ─────────────────────────────────────────────────────────
 export async function resolveTikTok(url: string): Promise<ResolvedMedia | null> {
   try {
-    const res = await fetch(`https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`, {
-      headers: { 'User-Agent': UA, Accept: 'application/json' },
-    });
+    const res = await fetchWithTimeout(
+      `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`,
+      { headers: { 'User-Agent': UA, Accept: 'application/json' } },
+      7000,
+    );
     if (!res.ok) return null;
     const json = await res.json() as {
       code: number;
@@ -72,9 +78,11 @@ export async function resolveTwitter(url: string, tweetId?: string): Promise<Res
   const id = tweetId || extractTweetId(url);
   if (!id) return null;
   try {
-    const res = await fetch(`https://api.vxtwitter.com/Twitter/status/${id}`, {
-      headers: { 'User-Agent': UA, Accept: 'application/json' },
-    });
+    const res = await fetchWithTimeout(
+      `https://api.vxtwitter.com/Twitter/status/${id}`,
+      { headers: { 'User-Agent': UA, Accept: 'application/json' } },
+      6000,
+    );
     if (!res.ok) return null;
     const json = await res.json() as {
       text?: string;
@@ -130,13 +138,13 @@ export async function resolveInstagram(url: string): Promise<ResolvedMedia | nul
   // Try embed page HTML first (contains video URL + metadata)
   try {
     const embedUrl = `https://www.instagram.com/p/${code}/embed/captioned/`;
-    const html = await fetch(embedUrl, {
+    const html = await fetchWithTimeout(embedUrl, {
       headers: {
         'User-Agent': UA,
         Accept: 'text/html,application/xhtml+xml',
         'Accept-Language': 'en-US,en;q=0.9',
       },
-    }).then((r) => r.ok ? r.text() : null);
+    }, 8000).then((r) => r.ok ? r.text() : null).catch(() => null);
 
     if (html) {
       // Find video URL
@@ -181,9 +189,11 @@ export async function resolveYouTube(url: string, videoId?: string): Promise<Res
   let author: string | undefined;
   let thumb: string | undefined;
   try {
-    const oe = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, {
-      headers: { 'User-Agent': UA },
-    });
+    const oe = await fetchWithTimeout(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`,
+      { headers: { 'User-Agent': UA } },
+      6000,
+    );
     if (oe.ok) {
       const j = await oe.json() as { title?: string; author_name?: string; thumbnail_url?: string };
       title = j.title;
@@ -218,7 +228,7 @@ async function resolveViaCobalt(url: string, platform: SocialPlatform): Promise<
   ];
   for (const ep of endpoints) {
     try {
-      const res = await fetch(ep, {
+      const res = await fetchWithTimeout(ep, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -226,7 +236,7 @@ async function resolveViaCobalt(url: string, platform: SocialPlatform): Promise<
           'User-Agent': UA,
         },
         body: JSON.stringify({ url, vQuality: '720', filenamePattern: 'basic' }),
-      });
+      }, 8000);
       if (!res.ok) continue;
       const json = await res.json() as {
         status?: string;

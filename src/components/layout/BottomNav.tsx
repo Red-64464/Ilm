@@ -81,7 +81,7 @@ const BottomNav = memo(function BottomNav() {
   const isMoreActive = allMoreItems.some((item) => pathname.startsWith(item.href));
 
   return (
-    <nav className="fixed bottom-0 inset-x-0 z-50 lg:hidden">
+    <nav className="fixed bottom-0 inset-x-0 z-50 lg:hidden" style={{ viewTransitionName: 'bottom-nav' }}>
       {/* Popup menu */}
       <AnimatePresence>
         {showMore && (

@@ -519,7 +519,6 @@ input[type='range'] {
 nav.fixed,
 .fixed[role='navigation'] {
   contain: layout style;
-  will-change: transform;
 }
 
 /* Apple-style spring button press */

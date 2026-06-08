@@ -109,17 +109,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   return NextResponse.json(payload);
 }
 
-// ── yt-dlp final fallback ──
+// ── yt-dlp final fallback — hard 20s timeout ──
 async function fetchViaYtDlp(url: string): Promise<Record<string, unknown>> {
   const mod = await import('youtube-dl-exec');
   const youtubedl = (mod as unknown as { default: typeof import('youtube-dl-exec').default }).default
     ?? (mod as unknown as typeof import('youtube-dl-exec').default);
-  const info = await youtubedl(url, {
+
+  const infoPromise = youtubedl(url, {
     dumpSingleJson: true,
     noCheckCertificates: true,
     noWarnings: true,
     preferFreeFormats: true,
   });
+
+  const timeoutPromise = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error('yt-dlp timeout (20s)')), 20_000),
+  );
+
+  const info = await Promise.race([infoPromise, timeoutPromise]);
   return info as unknown as Record<string, unknown>;
 }
 
