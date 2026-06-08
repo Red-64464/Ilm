@@ -42,6 +42,29 @@ function isAllowedCdnUrl(url: string): boolean {
   }
 }
 
+// Follows redirects manually so every hop is validated against the CDN allowlist.
+// Prevents SSRF via redirect chains (e.g. CDN → internal IP).
+async function fetchCdn(
+  url: string,
+  init: { headers: Record<string, string>; signal: AbortSignal },
+  maxHops = 5,
+): Promise<Response> {
+  let current = url;
+  for (let hop = 0; hop < maxHops; hop++) {
+    const res = await fetch(current, { ...init, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) throw new Error('Redirection CDN sans Location header');
+      const next = new URL(location, current).toString();
+      if (!isAllowedCdnUrl(next)) throw new Error(`Redirection CDN non autorisée vers: ${new URL(next).hostname}`);
+      current = next;
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Trop de redirections CDN (max 5)');
+}
+
 export async function POST(req: NextRequest): Promise<NextResponse> {
   // Strict rate limit: this route downloads up to 20 MB of audio + calls Groq Whisper
   const rlKey = getRateLimitKey(req, 'transcribe', req.headers.get('authorization'));
@@ -81,18 +104,25 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ error: 'Impossible d\'extraire l\'audio de cette vidéo' }, { status: 502 });
     }
 
-    // Download (range-limited)
-    const audioRes = await fetch(audioInfo.url, {
-      headers: {
-        'User-Agent': UA,
-        Range: `bytes=0-${MAX_AUDIO_BYTES - 1}`,
-        Referer: refererFor(parsed.platform),
-      },
-      signal: AbortSignal.timeout(30_000),
-    });
-    // Re-validate after redirects — fetch follows them transparently but audioRes.url is the final URL
-    if (audioRes.redirected && !isAllowedCdnUrl(audioRes.url)) {
-      return NextResponse.json({ error: 'Redirection CDN non autorisée' }, { status: 502 });
+    // Validate URL from resolver (yt-dlp path) before fetching — resolver may return arbitrary URLs
+    if (!isAllowedCdnUrl(audioInfo.url)) {
+      return NextResponse.json({ error: 'URL audio CDN non autorisée' }, { status: 502 });
+    }
+
+    // Download (range-limited) — fetchCdn validates every redirect hop
+    let audioRes: Response;
+    try {
+      audioRes = await fetchCdn(audioInfo.url, {
+        headers: {
+          'User-Agent': UA,
+          Range: `bytes=0-${MAX_AUDIO_BYTES - 1}`,
+          Referer: refererFor(parsed.platform),
+        },
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Redirection CDN non autorisée';
+      return NextResponse.json({ error: msg }, { status: 502 });
     }
     if (!audioRes.ok && audioRes.status !== 206) {
       return NextResponse.json({ error: `Téléchargement audio échoué (${audioRes.status})` }, { status: 502 });

@@ -13,6 +13,48 @@ export const maxDuration = 120;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 const MAX_AUDIO = 20 * 1024 * 1024;
 
+const ALLOWED_CDN_HOSTS = [
+  'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com',
+  'muscdn.com', 'byteoversea.com', 'byteimg.com',
+  'cdninstagram.com', 'fbcdn.net',
+  'twimg.com', 'video.twimg.com',
+  'ytimg.com', 'googlevideo.com',
+  'tikwm.com',
+];
+
+function isAllowedCdnUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase().replace(/\.$/, '');
+    return ALLOWED_CDN_HOSTS.some((h) => host === h || host.endsWith('.' + h));
+  } catch {
+    return false;
+  }
+}
+
+// Follows redirects manually so every hop is validated against the CDN allowlist.
+async function fetchCdn(
+  url: string,
+  init: { headers: Record<string, string>; signal: AbortSignal },
+  maxHops = 5,
+): Promise<Response> {
+  let current = url;
+  for (let hop = 0; hop < maxHops; hop++) {
+    const res = await fetch(current, { ...init, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) throw new Error('Redirection CDN sans Location header');
+      const next = new URL(location, current).toString();
+      if (!isAllowedCdnUrl(next)) throw new Error(`Redirection CDN non autorisée vers: ${new URL(next).hostname}`);
+      current = next;
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Trop de redirections CDN (max 5)');
+}
+
 function referer(platform: string) {
   return platform === 'tiktok' ? 'https://www.tiktok.com/'
     : platform === 'instagram' ? 'https://www.instagram.com/'
@@ -35,12 +77,21 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!resolved?.mediaUrl) {
     return NextResponse.json({ error: 'Impossible de résoudre le média' }, { status: 502 });
   }
+  if (!isAllowedCdnUrl(resolved.mediaUrl)) {
+    return NextResponse.json({ error: 'URL média CDN non autorisée' }, { status: 502 });
+  }
 
-  // 2. Télécharger l'audio (max 20 MB)
-  const audioRes = await fetch(resolved.mediaUrl, {
-    headers: { 'User-Agent': UA, Range: `bytes=0-${MAX_AUDIO - 1}`, Referer: referer(parsed.platform) },
-    signal: AbortSignal.timeout(30_000),
-  });
+  // 2. Télécharger l'audio (max 20 MB) — fetchCdn valide chaque hop de redirection
+  let audioRes: Response;
+  try {
+    audioRes = await fetchCdn(resolved.mediaUrl, {
+      headers: { 'User-Agent': UA, Range: `bytes=0-${MAX_AUDIO - 1}`, Referer: referer(parsed.platform) },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Redirection CDN non autorisée';
+    return NextResponse.json({ error: msg }, { status: 502 });
+  }
   if (!audioRes.ok && audioRes.status !== 206) {
     return NextResponse.json({ error: `Téléchargement audio échoué (${audioRes.status})` }, { status: 502 });
   }
