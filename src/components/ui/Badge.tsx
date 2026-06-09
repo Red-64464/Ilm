@@ -12,10 +12,10 @@ export interface BadgeProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, 
 }
 
 const variantStyles: Record<BadgeVariant, React.CSSProperties> = {
-  default: { background: 'rgba(255,255,255,0.06)', color: 'var(--text-secondary)' },
-  green: { background: 'rgba(26, 122, 107, 0.12)', color: '#5fbfae' },
-  gold: { background: 'rgba(196, 154, 61, 0.12)', color: '#d4ad4a' },
-  teal: { background: 'rgba(18, 163, 147, 0.12)', color: '#56e2cc' },
+  default: { background: 'var(--bg-elevated)', color: 'var(--text-secondary)' },
+  green: { background: 'var(--accent-light)', color: 'var(--accent)' },
+  gold: { background: 'rgba(196, 154, 61, 0.12)', color: 'var(--gold)' },
+  teal: { background: 'rgba(18, 163, 147, 0.12)', color: 'var(--accent)' },
   red: { background: 'rgba(239, 68, 68, 0.1)', color: '#f87171' },
   blue: { background: 'rgba(59, 130, 246, 0.1)', color: '#60a5fa' },
 };

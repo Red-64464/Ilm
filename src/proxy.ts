@@ -39,7 +39,7 @@ function maybeCleanup() {
   }
 }
 
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   // ── CVE-2025-29927 defense-in-depth ─────────────────────────────────────

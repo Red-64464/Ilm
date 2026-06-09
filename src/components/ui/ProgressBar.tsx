@@ -18,7 +18,7 @@ export function ProgressBar({ value, max = 100, color, size = 'sm', showLabel = 
     <div className={`flex items-center gap-2.5 ${className}`}>
       <div
         className={`flex-1 rounded-full overflow-hidden ${size === 'sm' ? 'h-1.5' : 'h-2'}`}
-        style={{ background: 'rgba(255,255,255,0.06)' }}
+        style={{ background: 'var(--bg-elevated)' }}
       >
         <motion.div
           initial={{ width: 0 }}

@@ -222,6 +222,13 @@ export interface QuranComTafsirVerse {
   slug?: string;
 }
 
+export interface VerseWord {
+  position: number;
+  arabic: string;
+  transliteration: string;
+  translation: string;
+}
+
 export interface QuranSourceVerse {
   verseKey: string;
   ayah: number;
@@ -297,6 +304,37 @@ export async function getArabicVerse(surah: number, ayah: number): Promise<strin
   if (!res.ok) throw new Error(`Quran.com API error: ${res.status}`);
   const data = await res.json();
   return data.verses?.[0]?.text_uthmani || '';
+}
+
+export async function getVerseWords(surah: number, ayah: number): Promise<VerseWord[]> {
+  const key = `words:${surah}:${ayah}`;
+  const cached = cacheGet<VerseWord[]>(key);
+  if (cached) return cached;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  const res = await fetch(
+    `${QURAN_COM_BASE}/verses/by_key/${surah}:${ayah}?words=true&word_fields=text_uthmani%2Ctransliteration%2Ctranslation&language=fr`,
+    { signal: controller.signal },
+  ).finally(() => clearTimeout(timer));
+  if (!res.ok) throw new Error(`Quran.com words API error: ${res.status}`);
+  const data = await res.json();
+  const rawWords: {
+    position: number;
+    char_type_name?: string;
+    text_uthmani?: string;
+    transliteration?: { text?: string | null };
+    translation?: { text?: string };
+  }[] = data.verse?.words || [];
+  const result: VerseWord[] = rawWords
+    .filter((w) => w.char_type_name === 'word' && w.transliteration?.text)
+    .map((w) => ({
+      position: w.position,
+      arabic: w.text_uthmani || '',
+      transliteration: w.transliteration?.text || '',
+      translation: w.translation?.text || '',
+    }));
+  cacheSet(key, result);
+  return result;
 }
 
 export async function getArabicSurah(surah: number): Promise<QuranComVerse[]> {

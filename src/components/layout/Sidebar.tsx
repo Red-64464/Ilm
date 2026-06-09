@@ -21,6 +21,7 @@ import {
   Video,
   Download,
   MessageCircle,
+  Radio,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -29,6 +30,7 @@ const savoirNav = [
   { href: '/topics', label: 'Mes Topics', icon: FileText },
   { href: '/courses', label: 'Cours', icon: GraduationCap },
   { href: '/library', label: 'Bibliothèque', icon: BookOpen },
+  { href: '/sermon', label: 'Traducteur Sermon', icon: Radio },
   { href: '/media', label: 'Médiathèque', icon: Video },
   { href: '/social', label: 'Posts Sociaux', icon: MessageCircle },
 ] as const;
@@ -64,7 +66,7 @@ const NavLink = memo(function NavLink({
       }}
       onMouseEnter={(e) => {
         if (!isActive) {
-          e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
+          e.currentTarget.style.background = 'var(--bg-surface-hover)';
           e.currentTarget.style.color = 'var(--text-primary)';
         }
       }}
@@ -168,7 +170,7 @@ const Sidebar = memo(function Sidebar({ onOpenInstallGuide }: { onOpenInstallGui
             className="flex items-center gap-3 w-full rounded-xl px-4 py-2.5 text-sm font-medium transition-all duration-200 cursor-pointer"
             style={{ color: 'var(--text-secondary)', background: 'transparent' }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
+              e.currentTarget.style.background = 'var(--bg-surface-hover)';
               e.currentTarget.style.color = 'var(--text-primary)';
             }}
             onMouseLeave={(e) => {

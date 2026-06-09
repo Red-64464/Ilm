@@ -1,11 +1,13 @@
 'use client';
 
-import { memo, useState, useRef, useCallback } from 'react';
+import { memo, useState, useRef, useCallback, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Play, Pause, Bookmark, BookmarkCheck, CheckCircle2, Circle, Share2, ChevronDown, BookOpen, Loader2, Link2, BookMarked, Languages, HelpCircle, ImagePlus } from 'lucide-react';
-import { getTafsir, SURAH_LIST } from '@/lib/api/quranApi';
+import { Play, Pause, Bookmark, BookmarkCheck, CheckCircle2, Circle, Share2, BookOpen, Loader2, Languages, X, Sparkles, Mic2, Volume2, Square } from 'lucide-react';
+import { SURAH_LIST, getVerseWords, type VerseWord } from '@/lib/api/quranApi';
+import { generateTafsirFr, generateSpeech } from '@/lib/ai/mimo';
 import TajwidDisplay from './TajwidDisplay';
-import VerseImageShare from './VerseImageShare';
+import RecitationChecker from './RecitationChecker';
 
 interface AyahDisplayProps {
   surah: number;
@@ -38,8 +40,6 @@ function AyahDisplay({
   tajwid = '',
   transliteration,
   translation,
-  sourceTafsir = '',
-  tafsirSourceLabel = 'Quran.com - Tafsir Ibn Kathir (Abridged)',
   audioUrl,
   isBookmarked = false,
   isMemorized = false,
@@ -56,16 +56,19 @@ function AyahDisplay({
 }: AyahDisplayProps) {
   const [localPlaying, setLocalPlaying] = useState(false);
   const audioRefEl = useRef<HTMLAudioElement | null>(null);
-  const [showTafsir, setShowTafsir] = useState(false);
-  const [tafsirText, setTafsirText] = useState<string | null>(null);
+  const [showTafsirModal, setShowTafsirModal] = useState(false);
+  const [frTafsirText, setFrTafsirText] = useState<string | null>(null);
   const [tafsirLoading, setTafsirLoading] = useState(false);
-  const [showMoreActions, setShowMoreActions] = useState(false);
-  const [showImageShare, setShowImageShare] = useState(false);
+  const [showWordByWordModal, setShowWordByWordModal] = useState(false);
+  const [verseWords, setVerseWords] = useState<VerseWord[] | null>(null);
+  const [wordsLoading, setWordsLoading] = useState(false);
+  const [showRecitationChecker, setShowRecitationChecker] = useState(false);
+  const [tafsirTtsPlaying, setTafsirTtsPlaying] = useState(false);
+  const [tafsirTtsLoading, setTafsirTtsLoading] = useState(false);
+  const tafsirAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [mounted, setMounted] = useState(false);
 
-  const [showHadith, setShowHadith] = useState(false);
-  const [showWordByWord, setShowWordByWord] = useState(false);
-  const [showConnections, setShowConnections] = useState(false);
-  const [showAsbab, setShowAsbab] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
 
   const playing = isPlaying || localPlaying;
 
@@ -116,48 +119,57 @@ function AyahDisplay({
   };
 
   const handleTafsir = useCallback(async () => {
-    if (showTafsir) {
-      setShowTafsir(false);
-      return;
-    }
-    setShowTafsir(true);
-    if (tafsirText !== null) return;
+    setShowTafsirModal(true);
+    if (frTafsirText !== null) return;
     setTafsirLoading(true);
     try {
-      const text = sourceTafsir || await getTafsir(surah, ayah);
-      setTafsirText(text || 'Tafsir non disponible pour ce verset.');
+      const text = await generateTafsirFr(surah, ayah, arabic, translation);
+      setFrTafsirText(text || 'Explication non disponible pour ce verset.');
     } catch {
-      setTafsirText('Impossible de charger le tafsir. Vérifiez votre connexion.');
+      setFrTafsirText('Impossible de générer l\'explication. Vérifiez votre connexion.');
     }
     setTafsirLoading(false);
-  }, [showTafsir, tafsirText, sourceTafsir, surah, ayah]);
+  }, [frTafsirText, surah, ayah, arabic, translation]);
 
-  const handleHadith = useCallback(async () => {
-    setShowHadith(v => !v);
-  }, []);
+  const handleTafsirListen = useCallback(async () => {
+    if (!frTafsirText) return;
+    if (tafsirTtsPlaying) {
+      tafsirAudioRef.current?.pause();
+      setTafsirTtsPlaying(false);
+      return;
+    }
+    setTafsirTtsLoading(true);
+    try {
+      const blob = await generateSpeech(frTafsirText, 'onyx', 1.0);
+      const url = URL.createObjectURL(blob);
+      if (tafsirAudioRef.current) {
+        tafsirAudioRef.current.pause();
+        URL.revokeObjectURL(tafsirAudioRef.current.src);
+      }
+      const audio = new Audio(url);
+      tafsirAudioRef.current = audio;
+      audio.onended = () => { setTafsirTtsPlaying(false); URL.revokeObjectURL(url); };
+      audio.play();
+      setTafsirTtsPlaying(true);
+    } catch {
+      setTafsirTtsPlaying(false);
+    } finally {
+      setTafsirTtsLoading(false);
+    }
+  }, [frTafsirText, tafsirTtsPlaying]);
 
   const handleWordByWord = useCallback(async () => {
-    setShowWordByWord(v => !v);
-  }, []);
-
-  const handleConnections = useCallback(async () => {
-    setShowConnections(v => !v);
-  }, []);
-
-  const handleAsbab = useCallback(async () => {
-    setShowAsbab(v => !v);
-  }, []);
-
-  const SourceLockedNotice = ({ label }: { label: string }) => (
-    <div className="space-y-2">
-      <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-        Cette section est bloquee pour le moment en mode source uniquement : {label}.
-      </p>
-      <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-        Pour eviter toute invention, elle sera activee seulement avec une API fiable et une source affichee.
-      </p>
-    </div>
-  );
+    setShowWordByWordModal(true);
+    if (verseWords !== null) return;
+    setWordsLoading(true);
+    try {
+      const words = await getVerseWords(surah, ayah);
+      setVerseWords(words);
+    } catch {
+      setVerseWords([]);
+    }
+    setWordsLoading(false);
+  }, [verseWords, surah, ayah]);
 
   return (
     <motion.div
@@ -260,26 +272,37 @@ function AyahDisplay({
             onClick={handleTafsir}
             className="p-2 rounded-xl transition-colors"
             style={{
-              background: showTafsir ? 'rgba(46,158,140,0.15)' : 'var(--bg-elevated)',
-              color: showTafsir ? 'var(--accent)' : 'var(--text-muted)',
+              background: showTafsirModal ? 'rgba(46,158,140,0.15)' : 'var(--bg-elevated)',
+              color: showTafsirModal ? 'var(--accent)' : 'var(--text-muted)',
               cursor: 'pointer',
             }}
-            title="Tafsir"
+            title="Explication IA (français)"
           >
             <BookOpen size={14} />
           </button>
-          {/* More AI actions toggle */}
           <button
-            onClick={() => setShowMoreActions(v => !v)}
+            onClick={handleWordByWord}
             className="p-2 rounded-xl transition-colors"
             style={{
-              background: showMoreActions ? 'rgba(212,173,74,0.15)' : 'var(--bg-elevated)',
-              color: showMoreActions ? '#d4ad4a' : 'var(--text-muted)',
+              background: showWordByWordModal ? 'rgba(46,158,140,0.15)' : 'var(--bg-elevated)',
+              color: showWordByWordModal ? 'var(--accent)' : 'var(--text-muted)',
               cursor: 'pointer',
             }}
-            title="Plus d'outils IA"
+            title="Mot à mot"
           >
-            <ChevronDown size={14} style={{ transform: showMoreActions ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
+            <Languages size={14} />
+          </button>
+          <button
+            onClick={() => setShowRecitationChecker(true)}
+            className="p-2 rounded-xl transition-colors"
+            style={{
+              background: 'var(--bg-elevated)',
+              color: 'var(--text-muted)',
+              cursor: 'pointer',
+            }}
+            title="Vérifier ma récitation"
+          >
+            <Mic2 size={14} />
           </button>
         </div>
       </div>
@@ -332,144 +355,241 @@ function AyahDisplay({
         </p>
       )}
 
-      {/* More AI actions row */}
-      <AnimatePresence>
-        {showMoreActions && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.15 }}
-            className="overflow-hidden"
-          >
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              <button onClick={handleHadith} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-medium" style={{ background: showHadith ? 'rgba(212,173,74,0.15)' : 'var(--bg-elevated)', color: showHadith ? '#d4ad4a' : 'var(--text-muted)', cursor: 'pointer' }}>
-                <BookMarked size={10} /> Hadiths lies
-              </button>
-              <button onClick={handleWordByWord} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-medium" style={{ background: showWordByWord ? 'rgba(46,158,140,0.15)' : 'var(--bg-elevated)', color: showWordByWord ? 'var(--accent)' : 'var(--text-muted)', cursor: 'pointer' }}>
-                <Languages size={10} /> Mot a mot
-              </button>
-              <button onClick={handleConnections} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-medium" style={{ background: showConnections ? 'rgba(46,158,140,0.15)' : 'var(--bg-elevated)', color: showConnections ? 'var(--accent)' : 'var(--text-muted)', cursor: 'pointer' }}>
-                <Link2 size={10} /> Versets lies
-              </button>
-              <button onClick={handleAsbab} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-medium" style={{ background: showAsbab ? 'rgba(212,173,74,0.15)' : 'var(--bg-elevated)', color: showAsbab ? '#d4ad4a' : 'var(--text-muted)', cursor: 'pointer' }}>
-                <HelpCircle size={10} /> Asbab al-Nuzul
-              </button>
-              <button onClick={() => setShowImageShare(true)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-medium" style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', cursor: 'pointer' }}>
-                <ImagePlus size={10} /> Image verset
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
-      {/* Tafsir accordion */}
-      <AnimatePresence>
-        {showTafsir && (
+      {/* Tafsir bottom-sheet modal */}
+      {mounted && showTafsirModal && createPortal(
+        <AnimatePresence>
           <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.2 }}
-            className="overflow-hidden"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-[200] flex items-end justify-center"
+            style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }}
+            onClick={() => setShowTafsirModal(false)}
           >
-            <div
-              className="rounded-xl p-3 mt-1"
-              style={{ background: 'rgba(46,158,140,0.06)', borderLeft: '3px solid var(--accent)' }}
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+              className="w-full max-w-lg rounded-t-3xl overflow-hidden"
+              style={{
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-subtle)',
+                borderBottom: 'none',
+                maxHeight: '75dvh',
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center gap-1.5 mb-2">
-                <BookOpen size={12} style={{ color: 'var(--accent)' }} />
-                <span className="text-xs font-medium" style={{ color: 'var(--accent)' }}>
-                  Tafsir source
-                </span>
-                <button onClick={() => setShowTafsir(false)} className="ml-auto p-0.5" style={{ color: 'var(--text-muted)', cursor: 'pointer' }}>
-                  <ChevronDown size={12} style={{ transform: 'rotate(180deg)' }} />
+              {/* Handle */}
+              <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
+                <div className="w-10 h-1 rounded-full" style={{ background: 'var(--border-light)' }} />
+              </div>
+
+              {/* Header */}
+              <div className="flex items-center gap-2 px-5 py-3 flex-shrink-0" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                <div className="p-1.5 rounded-lg" style={{ background: 'rgba(46,158,140,0.12)' }}>
+                  <Sparkles size={14} style={{ color: 'var(--accent)' }} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    Explication du verset
+                  </p>
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Sourate {surah} — Verset {ayah}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowTafsirModal(false)}
+                  className="p-1.5 rounded-lg"
+                  style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', cursor: 'pointer' }}
+                >
+                  <X size={14} />
                 </button>
               </div>
-              {tafsirLoading ? (
-                <div className="flex items-center gap-2 py-2">
-                  <Loader2 size={14} className="animate-spin" style={{ color: 'var(--text-muted)' }} />
-                  <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Chargement du tafsir...</span>
-                </div>
-              ) : (                <div className="space-y-2">
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                    {(tafsirText || '').replace(/<[^>]*>/g, '')}
-                  </p>
-                  <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    Source : {tafsirSourceLabel}
-                  </p>
-                </div>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
-      {/* Hadith suggestions */}
-      <AnimatePresence>
-        {showHadith && (
-          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
-            <div className="rounded-xl p-3 mt-1" style={{ background: 'rgba(212,173,74,0.04)', borderLeft: '3px solid #d4ad4a' }}>
-              <div className="flex items-center gap-1.5 mb-2">
-                <BookMarked size={12} style={{ color: '#d4ad4a' }} />
-                <span className="text-xs font-medium" style={{ color: '#d4ad4a' }}>Hadiths lies</span>
+              {/* Arabic verse */}
+              <div className="px-5 py-3 flex-shrink-0" style={{ borderBottom: '1px solid var(--border-subtle)', background: 'var(--bg-elevated)' }}>
+                <p
+                  className="font-arabic text-right leading-loose"
+                  style={{ color: 'var(--text-primary)', direction: 'rtl', fontSize: '1.1rem', lineHeight: '2' }}
+                >
+                  {arabic}
+                </p>
+                {translation && (
+                  <p className="text-xs mt-1 leading-relaxed italic" style={{ color: 'var(--text-muted)' }}>
+                    {translation}
+                  </p>
+                )}
               </div>
-              <SourceLockedNotice label="Les hadiths lies a ce verset" />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      {/* Word by word */}
-      <AnimatePresence>
-        {showWordByWord && (
-          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
-            <div className="rounded-xl p-3 mt-1" style={{ background: 'rgba(46,158,140,0.04)', borderLeft: '3px solid var(--accent)' }}>
-              <div className="flex items-center gap-1.5 mb-2">
-                <Languages size={12} style={{ color: 'var(--accent)' }} />
-                <span className="text-xs font-medium" style={{ color: 'var(--accent)' }}>Traduction mot a mot</span>
+
+              {/* Content */}
+              <div className="flex-1 overflow-y-auto px-5 py-4">
+                {tafsirLoading ? (
+                  <div className="flex flex-col items-center justify-center gap-3 py-8">
+                    <div className="relative">
+                      <Loader2 size={24} className="animate-spin" style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <p className="text-sm" style={{ color: 'var(--text-muted)' }}>Mimo génère l'explication en français…</p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)', lineHeight: '1.75' }}>
+                      {frTafsirText}
+                    </p>
+                    <div className="flex items-center justify-between pt-2" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+                      <div className="flex items-center gap-1.5">
+                        <Sparkles size={10} style={{ color: 'var(--accent)' }} />
+                        <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          Généré par Mimo IA · basé sur les tafsirs reconnus
+                        </p>
+                      </div>
+                      {frTafsirText && (
+                        <button
+                          onClick={handleTafsirListen}
+                          disabled={tafsirTtsLoading}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] transition-colors cursor-pointer"
+                          style={{
+                            background: tafsirTtsPlaying ? 'rgba(46,158,140,0.15)' : 'var(--bg-elevated)',
+                            color: tafsirTtsPlaying ? 'var(--accent)' : 'var(--text-muted)',
+                            border: '1px solid var(--border-subtle)',
+                          }}
+                        >
+                          {tafsirTtsLoading ? (
+                            <Loader2 size={11} className="animate-spin" />
+                          ) : tafsirTtsPlaying ? (
+                            <Square size={11} />
+                          ) : (
+                            <Volume2 size={11} />
+                          )}
+                          {tafsirTtsPlaying ? 'Arrêter' : 'Écouter'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
-              <SourceLockedNotice label="La traduction mot a mot" />
-            </div>
+
+              {/* Safe area spacer */}
+              <div className="h-safe-bottom flex-shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 12px)' }} />
+            </motion.div>
           </motion.div>
-        )}
-      </AnimatePresence>
-      {/* Verse connections */}
-      <AnimatePresence>
-        {showConnections && (
-          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
-            <div className="rounded-xl p-3 mt-1" style={{ background: 'rgba(46,158,140,0.04)', borderLeft: '3px solid var(--accent)' }}>
-              <div className="flex items-center gap-1.5 mb-2">
-                <Link2 size={12} style={{ color: 'var(--accent)' }} />
-                <span className="text-xs font-medium" style={{ color: 'var(--accent)' }}>Versets lies</span>
+        </AnimatePresence>,
+        document.body,
+      )}
+
+      {/* Mot à mot — bottom-sheet modal */}
+      {mounted && showWordByWordModal && createPortal(
+        <AnimatePresence>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-[200] flex items-end justify-center"
+            style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }}
+            onClick={() => setShowWordByWordModal(false)}
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+              className="w-full max-w-lg rounded-t-3xl overflow-hidden"
+              style={{
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-subtle)',
+                borderBottom: 'none',
+                maxHeight: '80dvh',
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Handle */}
+              <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
+                <div className="w-10 h-1 rounded-full" style={{ background: 'var(--border-light)' }} />
               </div>
-              <SourceLockedNotice label="Les liens entre versets" />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      {/* Asbab al-Nuzul */}
-      <AnimatePresence>
-        {showAsbab && (
-          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
-            <div className="rounded-xl p-3 mt-1" style={{ background: 'rgba(212,173,74,0.04)', borderLeft: '3px solid #d4ad4a' }}>
-              <div className="flex items-center gap-1.5 mb-2">
-                <HelpCircle size={12} style={{ color: '#d4ad4a' }} />
-                <span className="text-xs font-medium" style={{ color: '#d4ad4a' }}>Asbab al-Nuzul</span>
+
+              {/* Header */}
+              <div className="flex items-center gap-2 px-5 py-3 flex-shrink-0" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                <div className="p-1.5 rounded-lg" style={{ background: 'rgba(46,158,140,0.12)' }}>
+                  <Languages size={14} style={{ color: 'var(--accent)' }} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Mot à mot</p>
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Sourate {surah} — Verset {ayah} · Source : Quran.com
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowWordByWordModal(false)}
+                  className="p-1.5 rounded-lg"
+                  style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', cursor: 'pointer' }}
+                >
+                  <X size={14} />
+                </button>
               </div>
-              <SourceLockedNotice label="Le contexte de revelation" />
-            </div>
+
+              {/* Arabic full verse */}
+              <div className="px-5 py-3 flex-shrink-0" style={{ borderBottom: '1px solid var(--border-subtle)', background: 'var(--bg-elevated)' }}>
+                <p className="font-arabic text-right leading-loose" style={{ color: 'var(--text-primary)', direction: 'rtl', fontSize: '1.1rem', lineHeight: '2' }}>
+                  {arabic}
+                </p>
+              </div>
+
+              {/* Content */}
+              <div className="flex-1 overflow-y-auto px-4 py-4">
+                {wordsLoading ? (
+                  <div className="flex flex-col items-center justify-center gap-3 py-8">
+                    <Loader2 size={24} className="animate-spin" style={{ color: 'var(--accent)' }} />
+                    <p className="text-sm" style={{ color: 'var(--text-muted)' }}>Chargement depuis Quran.com…</p>
+                  </div>
+                ) : verseWords && verseWords.length > 0 ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    {verseWords.map((word, i) => (
+                      <div
+                        key={i}
+                        className="rounded-xl p-3 flex flex-col items-center gap-1 text-center"
+                        style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
+                      >
+                        <span className="font-arabic text-xl leading-loose" style={{ color: 'var(--text-primary)', direction: 'rtl' }}>
+                          {word.arabic}
+                        </span>
+                        <span className="text-[11px] italic" style={{ color: 'var(--accent)' }}>
+                          {word.transliteration}
+                        </span>
+                        <span className="text-[11px] font-medium leading-tight" style={{ color: 'var(--text-secondary)' }}>
+                          {word.translation}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-center py-8" style={{ color: 'var(--text-muted)' }}>
+                    Données mot-à-mot non disponibles pour ce verset.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex-shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 12px)' }} />
+            </motion.div>
           </motion.div>
-        )}
-      </AnimatePresence>
-      {/* Verse image share modal */}
-      {showImageShare && (
-        <VerseImageShare
-          surahName={SURAH_LIST[surah - 1]?.name || `Sourate ${surah}`}
-          surahNameAr={SURAH_LIST[surah - 1]?.nameAr || ''}
-          ayahNumber={ayah}
+        </AnimatePresence>,
+        document.body,
+      )}
+
+      {/* Récitation checker */}
+      {mounted && showRecitationChecker && (
+        <RecitationChecker
+          surah={surah}
+          ayah={ayah}
           arabic={arabic}
-          translation={translation}
-          onClose={() => setShowImageShare(false)}
+          surahName={SURAH_LIST[surah - 1]?.name ?? `Sourate ${surah}`}
+          onClose={() => setShowRecitationChecker(false)}
         />
       )}
     </motion.div>

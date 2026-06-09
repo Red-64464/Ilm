@@ -70,7 +70,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   // While auth is loading, show a loading screen
-  if (isLoading) {
+  if (isLoading && !isAuthRoute) {
     return (
       <div className="fixed inset-0 z-[100] flex items-center justify-center" style={{ background: 'var(--bg-base)' }}>
         <div className="flex flex-col items-center gap-4">

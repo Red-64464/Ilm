@@ -87,7 +87,7 @@ const Modal: React.FC<ModalProps> = ({
           >
             {/* Drag handle on mobile */}
             <div className="sm:hidden flex justify-center pt-2 pb-0">
-              <div className="w-10 h-1 rounded-full" style={{ background: 'rgba(255,255,255,0.15)' }} />
+              <div className="w-10 h-1 rounded-full" style={{ background: 'var(--border-light)' }} />
             </div>
             {(title || true) && (
               <div className="shrink-0 px-6 pt-4 sm:pt-6 pb-0 mb-5 flex items-center justify-between">
@@ -104,7 +104,7 @@ const Modal: React.FC<ModalProps> = ({
                   className="ml-auto flex h-8 w-8 items-center justify-center rounded-lg transition-colors duration-200 cursor-pointer"
                   style={{
                     color: 'var(--text-muted)',
-                    background: 'rgba(255,255,255,0.04)',
+                    background: 'var(--bg-surface-hover)',
                   }}
                   aria-label="Close modal"
                 >

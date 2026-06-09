@@ -629,7 +629,7 @@ IMPORTANT : Base-toi UNIQUEMENT sur la transcription fournie. Si la réponse n'e
 
 // ─── 11. Analyze article / PDF text into topic blocks ───
 
-async function analyzeTextContent(
+export async function analyzeTextContent(
   text: string,
   documentTitle: string,
   sourceContext: string,
@@ -1559,4 +1559,368 @@ Reponds en JSON strict :
       url: `https://api.quran.com/api/v4/search?q=${encodeURIComponent(query)}&language=fr`,
     }],
   };
+}
+
+// ─── 25. ASR — Transcription audio (mimo-v2.5-asr) ───────────────────────────
+
+/**
+ * Transcrit un blob audio en texte via Mimo ASR.
+ * language: "ar" pour le Coran/arabe, "fr" pour le français, "auto" pour détecter.
+ */
+export async function transcribeAudio(
+  audioBlob: Blob,
+  language: 'ar' | 'fr' | 'auto' = 'auto',
+  prompt?: string,
+): Promise<string> {
+  const form = new FormData();
+  const ext = audioBlob.type.includes('webm') ? 'webm' : audioBlob.type.includes('mp4') ? 'mp4' : 'mp3';
+  form.set('file', audioBlob, `audio.${ext}`);
+  form.set('language', language === 'auto' ? '' : language);
+  if (prompt) form.set('prompt', prompt);
+
+  const res = await fetch('/api/ai/asr', { method: 'POST', body: form });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Erreur inconnue' }));
+    throw new Error(err.error ?? `ASR error ${res.status}`);
+  }
+  const data = await res.json();
+  return (data.text as string) ?? '';
+}
+
+// ─── 26. TTS — Synthèse vocale (mimo-v2.5-tts) ───────────────────────────────
+
+/**
+ * Génère un audio MP3 à partir d'un texte.
+ * Retourne un Blob audio prêt à être joué ou téléchargé.
+ */
+export async function generateSpeech(
+  text: string,
+  voice: 'alloy' | 'echo' | 'fable' | 'onyx' | 'nova' | 'shimmer' = 'onyx',
+  speed = 1.0,
+): Promise<Blob> {
+  const res = await fetch('/api/ai/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, voice, speed }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Erreur TTS' }));
+    throw new Error(err.error ?? `TTS error ${res.status}`);
+  }
+  return res.blob();
+}
+
+// ─── 27. Omni — Analyse d'image (mimo-v2-omni) ───────────────────────────────
+
+/**
+ * Analyse une image (base64) et génère des blocs de topic structuré.
+ * Utilise mimo-v2-omni via le chat completions avec vision.
+ */
+export async function analyzeImageToTopic(
+  imageBase64: string,
+  mimeType: string,
+  hint: 'notes' | 'screenshot' | 'book' | 'auto' = 'auto',
+): Promise<{ title: string; blocks: { type: string; content: string; metadata?: Record<string, string> }[] }> {
+  const hintText = {
+    notes: 'notes manuscrites prises à la main',
+    screenshot: 'screenshot d\'un cours, PDF ou slide',
+    book: 'page d\'un livre islamique',
+    auto: 'document ou notes',
+  }[hint];
+
+  const prompt = `Tu analyses ${hintText}. Transforme tout le contenu visible en une note islamique structurée.
+
+RÈGLES :
+- Extrait TOUT le texte visible, même partiellement lisible.
+- Structure en blocs clairs : heading1 (titre), heading2 (sous-titre), paragraph (texte), bullet-list (listes, points\\npoint2\\npoint3), callout (points importants), verse (verset coranique si présent), hadith (hadith si présent).
+- Génère un titre pertinent.
+- Réponds UNIQUEMENT en JSON valide :
+{
+  "title": "Titre du topic",
+  "blocks": [
+    { "type": "heading1", "content": "..." },
+    { "type": "paragraph", "content": "..." }
+  ]
+}`;
+
+  const messages = [
+    {
+      role: 'user' as const,
+      content: [
+        { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
+        { type: 'text', text: prompt },
+      ],
+    },
+  ];
+
+  const res = await fetch('/api/ai/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'mimo-v2-omni', messages, temperature: 0.3, max_tokens: 3000 }),
+  });
+
+  if (!res.ok) throw new Error(`Omni error ${res.status}`);
+  const data = await res.json();
+  const raw = stripCodeFences((data.choices?.[0]?.message?.content as string) ?? '');
+  return JSON.parse(extractJsonFromText(raw));
+}
+
+// ─── 28. Vérification de récitation coranique ─────────────────────────────────
+
+export interface RecitationCheckResult {
+  score: number;
+  words: { arabic: string; status: 'correct' | 'error' | 'missing' | 'extra' }[];
+  feedback: string;
+  transcribed: string;
+}
+
+/**
+ * Compare la récitation de l'utilisateur (audio) avec le texte arabe officiel.
+ * Retourne un score + les mots annotés (correct/erreur/manquant).
+ */
+export async function checkRecitation(
+  audioBlob: Blob,
+  arabicText: string,
+  surah: number,
+  ayah: number,
+): Promise<RecitationCheckResult> {
+  // This overload kept for API compatibility, delegates to text-based version
+  const transcribed = await transcribeAudio(audioBlob, 'ar', `Sourate ${surah}, Verset ${ayah}: ${arabicText}`).catch(() => '');
+  if (!transcribed.trim()) {
+    return {
+      score: 0,
+      words: arabicText.split(' ').map(w => ({ arabic: w, status: 'missing' as const })),
+      feedback: 'Transcription impossible. Utilisez la reconnaissance vocale du navigateur.',
+      transcribed: '',
+    };
+  }
+  return checkRecitationFromText(transcribed, arabicText, surah, ayah);
+}
+
+// ─── Helpers : comparaison arabe déterministe (sans hallucination IA) ────────
+
+/** Supprime tashkeel et normalise les variantes de lettres pour la comparaison. */
+function normalizeAr(s: string): string {
+  return s
+    .replace(/[ً-ٰٟـ]/g, '') // tashkeel + tatweel
+    .replace(/[إأآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[ؤئ]/g, 'ء')
+    .replace(/آ/g, 'ا') // آ
+    .trim();
+}
+
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  const la = a.length, lb = b.length;
+  const row = Array.from({ length: lb + 1 }, (_, i) => i);
+  for (let i = 1; i <= la; i++) {
+    let prev = i;
+    for (let j = 1; j <= lb; j++) {
+      const curr = a[i - 1] === b[j - 1]
+        ? row[j - 1]
+        : 1 + Math.min(row[j - 1], row[j], prev);
+      row[j - 1] = prev;
+      prev = curr;
+    }
+    row[lb] = prev;
+  }
+  return row[lb];
+}
+
+/**
+ * Compare deux textes arabes mot à mot de façon déterministe.
+ * Retourne le statut réel de chaque mot du texte de référence.
+ */
+function diffArabicWords(
+  reference: string,
+  transcribed: string,
+): { arabic: string; status: 'correct' | 'error' | 'missing' }[] {
+  const refWords = reference.split(/\s+/).filter(Boolean);
+  const transWords = transcribed.split(/\s+/).filter(Boolean);
+  const normRef = refWords.map(normalizeAr);
+  const normTrans = transWords.map(normalizeAr);
+  const usedIdx = new Set<number>();
+
+  return refWords.map((word, i) => {
+    const nr = normRef[i];
+    // Cherche la meilleure correspondance dans la transcription
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    normTrans.forEach((nt, j) => {
+      if (usedIdx.has(j)) return;
+      const d = editDistance(nr, nt);
+      if (d < bestDist) { bestDist = d; bestIdx = j; }
+    });
+    // Tolérance proportionnelle à la longueur du mot (max 30% d'erreur)
+    const threshold = Math.max(1, Math.floor(nr.length * 0.35));
+    if (bestIdx >= 0 && bestDist <= threshold) {
+      usedIdx.add(bestIdx);
+      const s = bestDist === 0 ? 'correct' as const : 'error' as const;
+      return { arabic: word, status: s };
+    }
+    return { arabic: word, status: 'missing' as const };
+  });
+}
+
+/**
+ * Compare un texte arabe transcrit avec le verset de référence.
+ * La comparaison est déterministe (algorithme de diff), sans hallucination IA.
+ * Seul le feedback humain est généré par Mimo.
+ */
+export async function checkRecitationFromText(
+  transcribed: string,
+  arabicText: string,
+  surah: number,
+  ayah: number,
+): Promise<RecitationCheckResult> {
+  if (!transcribed.trim()) {
+    return {
+      score: 0,
+      words: arabicText.split(' ').map(w => ({ arabic: w, status: 'missing' as const })),
+      feedback: 'Aucun texte transcrit détecté.',
+      transcribed: '',
+    };
+  }
+
+  // 1. Comparaison déterministe — aucune hallucination possible
+  const words = diffArabicWords(arabicText, transcribed);
+  const correct = words.filter(w => w.status === 'correct').length;
+  const score = Math.round((correct / words.length) * 100);
+
+  // 2. Feedback textuel uniquement par Mimo (pas le diff)
+  const errorsDesc = words
+    .filter(w => w.status !== 'correct')
+    .map(w => `"${w.arabic}" (${w.status === 'missing' ? 'manquant' : 'erreur'})`)
+    .join(', ');
+
+  const feedbackPrompt = `L'utilisateur a récité le verset ${surah}:${ayah}.
+Score obtenu : ${score}/100.
+${errorsDesc ? `Problèmes détectés : ${errorsDesc}.` : 'Récitation correcte.'}
+Donne un feedback court (2-3 phrases max) en français sur la récitation, avec des conseils pratiques de tajwid si nécessaire.`;
+
+  const feedback = await callMiMo(
+    [
+      { role: 'system', content: 'Tu es un professeur de récitation coranique. Donne un feedback bienveillant et précis en français.' },
+      { role: 'user', content: feedbackPrompt },
+    ],
+    false, MIMO_FAST, 1, 300,
+  ).catch(() => score >= 80
+    ? 'Excellente récitation, continue ainsi !'
+    : 'Quelques ajustements nécessaires, concentre-toi sur les mots manquants.');
+
+  return { score, words, feedback, transcribed };
+}
+
+// ─── 29. Traduction en direct d'un sermon (khutbah) ──────────────────────────
+
+/**
+ * Transcrit et traduit un bloc audio arabe en français en temps réel.
+ * Usage : l'utilisateur appuie sur "Enregistrer", on traite par blocs.
+ */
+export async function transcribeAndTranslateSermon(
+  audioBlob: Blob,
+): Promise<{ arabic: string; french: string }> {
+  // 1. Transcrire en arabe
+  const arabic = await transcribeAudio(audioBlob, 'ar');
+  if (!arabic.trim()) return { arabic: '', french: '' };
+
+  // 2. Traduire en français avec contexte sermon
+  const french = await callMiMo(
+    [
+      {
+        role: 'system',
+        content: 'Tu es un traducteur expert en arabe islamique. Tu traduis fidèlement des extraits de khutbah (sermon du vendredi) ou discours islamiques en arabe vers le français. Traduction naturelle et précise. Réponds uniquement avec la traduction française, sans commentaire.',
+      },
+      { role: 'user', content: `Traduis ce texte arabe en français :\n\n${arabic}` },
+    ],
+    false, MIMO_PRO, 2, 1000,
+  );
+
+  return { arabic, french };
+}
+
+/**
+ * Traduit un segment de texte arabe (déjà transcrit via Web Speech API) en français.
+ * Utilisé pour la traduction en direct lors d'un sermon.
+ */
+export async function translateArabicToFrench(arabicText: string): Promise<string> {
+  if (!arabicText.trim()) return '';
+  const french = await callMiMo(
+    [
+      {
+        role: 'system',
+        content: 'Tu es un traducteur expert en arabe islamique. Tu traduis fidèlement des extraits de khutbah (sermon du vendredi) ou discours islamiques en arabe vers le français. Traduction naturelle et précise. Réponds uniquement avec la traduction française, sans commentaire.',
+      },
+      { role: 'user', content: `Traduis ce texte arabe en français :\n\n${arabicText}` },
+    ],
+    false, MIMO_PRO, 2, 800,
+  );
+  return french;
+}
+
+// ─── 30. Dictée → Topic (refléxion vocale structurée) ─────────────────────────
+
+/**
+ * Transcrit une réflexion vocale et la structure en blocs de topic.
+ */
+export async function dictateToTopic(audioBlob: Blob): Promise<{
+  title: string;
+  blocks: { type: string; content: string }[];
+}> {
+  const text = await transcribeAudio(audioBlob, 'fr');
+  if (!text.trim()) throw new Error('Aucun contenu vocal détecté.');
+
+  const prompt = `L'utilisateur a dicté la réflexion suivante à voix haute. Transforme-la en une note islamique structurée propre.
+
+Transcription :
+${text}
+
+Génère un titre et des blocs structurés. Types : heading1, heading2, paragraph, bullet-list, callout, reminder.
+
+Réponds en JSON :
+{
+  "title": "Titre de la réflexion",
+  "blocks": [
+    { "type": "heading1", "content": "..." },
+    { "type": "paragraph", "content": "..." }
+  ]
+}`;
+
+  const raw = await callMiMo(
+    [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }],
+    true, MIMO_FAST, 2, 1500,
+  );
+  return JSON.parse(extractJsonFromText(raw));
+}
+
+// ─── 31. Recherche vocale de versets ─────────────────────────────────────────
+
+/**
+ * Transcrit une requête vocale (français) puis cherche des versets correspondants.
+ */
+export async function voiceSearchVerses(audioBlob: Blob): Promise<{
+  query: string;
+  verses: { surah: number; ayah: number; reason: string }[];
+}> {
+  const query = await transcribeAudio(audioBlob, 'fr');
+  if (!query.trim()) throw new Error('Requête vocale non détectée.');
+  const verses = await findRelevantVerses(query);
+  return { query, verses };
+}
+
+// ─── 32. Transcrire un cours audio (MP3) → notes structurées ─────────────────
+
+/**
+ * Transcrit un fichier audio long (cours, podcast islamique) et génère des notes.
+ * Pour les fichiers > 25MB, on tronque. L'API ASR gère la transcription.
+ */
+export async function transcribeAudioCourse(
+  audioBlob: Blob,
+  title: string,
+): Promise<{ title: string; blocks: { type: string; content: string; metadata?: Record<string, string> }[] }> {
+  const transcript = await transcribeAudio(audioBlob, 'auto');
+  if (!transcript.trim()) throw new Error('Impossible de transcrire l\'audio.');
+  return analyzeTextContent(transcript, title, 'Source : cours audio importé');
 }

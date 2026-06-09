@@ -23,7 +23,7 @@ export default function PageHeader({
     <header
       className="sticky top-0 z-30 -mx-5 mb-8 px-5 py-5 sm:-mx-8 sm:px-8 lg:-mx-10 lg:px-10"
       style={{
-        background: 'rgba(6, 18, 15, 0.85)',
+        background: 'var(--glass)',
         backdropFilter: 'blur(20px) saturate(1.2)',
         WebkitBackdropFilter: 'blur(20px) saturate(1.2)',
         borderBottom: '1px solid var(--border-subtle)',

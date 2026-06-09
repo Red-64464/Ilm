@@ -8,6 +8,7 @@ import {
   Info, Shield, Heart, LogOut, GraduationCap,
   Camera, Edit3, Lock, Save, X, Check, Palette,
   Download, MessageCircle, Archive, Share2, Loader2,
+  Sun, Moon,
 } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
@@ -237,7 +238,7 @@ export default function ProfilePage() {
             style={{
               background: 'linear-gradient(135deg, var(--accent), #1a7a6b)',
               boxShadow: '0 2px 8px rgba(46,158,140,0.3)',
-              border: '2px solid var(--bg-primary)',
+              border: '2px solid var(--bg-base)',
             }}
             title="Changer la photo"
           >
@@ -249,7 +250,7 @@ export default function ProfilePage() {
             style={{
               background: 'linear-gradient(135deg, #d4ad4a, #a88031)',
               boxShadow: '0 2px 8px rgba(212,173,74,0.3)',
-              border: '2px solid var(--bg-primary)',
+              border: '2px solid var(--bg-base)',
             }}
             title="Choisir un avatar islamique"
           >
@@ -498,41 +499,52 @@ export default function ProfilePage() {
         <div className="flex items-center gap-2 mb-3">
           <Palette size={16} style={{ color: 'var(--text-secondary)' }} />
           <h3 className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
-            Personnaliser les couleurs
+            Apparence
           </h3>
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {themes.map((theme) => (
             <button
               key={theme.id}
               onClick={() => setThemeById(theme.id)}
-              className="relative rounded-xl p-3 text-center transition-all duration-300 cursor-pointer"
+              className="relative flex items-center gap-4 rounded-2xl p-4 text-left transition-all duration-300 cursor-pointer"
               style={{
-                background: theme.colors.bgCard,
+                background: currentTheme.id === theme.id ? theme.colors.bgElevated : 'var(--bg-card)',
                 border: currentTheme.id === theme.id
                   ? `2px solid ${theme.colors.accent}`
-                  : '2px solid transparent',
+                  : '1px solid var(--border-subtle)',
                 boxShadow: currentTheme.id === theme.id
-                  ? `0 0 16px ${theme.colors.accentGlow}`
-                  : 'none',
+                  ? `var(--shadow-card), 0 0 0 4px ${theme.colors.accentLight}`
+                  : 'var(--shadow-card)',
               }}
             >
               <div
-                className="mx-auto mb-2 h-8 w-8 rounded-full"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
                 style={{ background: theme.preview }}
-              />
-              <p
-                className="text-[11px] font-medium leading-tight"
-                style={{ color: currentTheme.id === theme.id ? theme.colors.accent : theme.colors.textSecondary }}
               >
-                {theme.name}
-              </p>
+                {theme.mode === 'light' ? (
+                  <Sun size={20} style={{ color: '#ffffff', filter: 'drop-shadow(0 1px 4px rgba(0,0,0,0.22))' }} />
+                ) : (
+                  <Moon size={20} style={{ color: '#f0cf75', filter: 'drop-shadow(0 1px 4px rgba(0,0,0,0.22))' }} />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p
+                  className="text-sm font-semibold leading-tight"
+                  style={{ color: currentTheme.id === theme.id ? theme.colors.accent : 'var(--text-primary)' }}
+                >
+                  {theme.name}
+                </p>
+                <p className="mt-1 text-xs leading-5" style={{ color: 'var(--text-muted)' }}>
+                  {theme.description}
+                </p>
+              </div>
               {currentTheme.id === theme.id && (
                 <div
-                  className="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
                   style={{ background: theme.colors.accent }}
                 >
-                  <Check size={10} style={{ color: '#fff' }} />
+                  <Check size={13} style={{ color: '#fff' }} />
                 </div>
               )}
             </button>

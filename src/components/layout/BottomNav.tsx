@@ -20,13 +20,14 @@ import {
   Video,
   BookMarked,
   Sparkles,
+  Radio,
 } from 'lucide-react';
 
 const navItems = [
   { href: '/', label: 'Home', icon: Home },
   { href: '/quran', label: 'Coran', icon: BookMarked },
   { href: '/courses', label: 'Cours', icon: GraduationCap },
-  { href: '/library', label: 'Biblio', icon: BookOpen },
+  { href: '/sermon', label: 'Sermon', icon: Radio },
 ] as const;
 
 const moreGroups = [
@@ -34,6 +35,7 @@ const moreGroups = [
     label: 'Mon Savoir',
     items: [
       { href: '/topics', label: 'Mes Topics', icon: FileText },
+      { href: '/library', label: 'Bibliothèque', icon: BookOpen },
       { href: '/media', label: 'Médiathèque', icon: Video },
       { href: '/social', label: 'Posts Sociaux', icon: Sparkles },
     ],
@@ -93,9 +95,9 @@ const BottomNav = memo(function BottomNav() {
             transition={{ duration: 0.18 }}
             className="absolute bottom-full right-2 mb-2 w-52 rounded-2xl overflow-hidden shadow-xl"
             style={{
-              background: 'rgba(6, 18, 15, 0.96)',
+              background: 'var(--nav-glass)',
               backdropFilter: 'blur(24px)',
-              border: '1px solid rgba(255,255,255,0.06)',
+              border: '1px solid var(--border-subtle)',
             }}
           >
             <div className="flex items-center justify-between px-4 pt-3 pb-1">
@@ -140,10 +142,10 @@ const BottomNav = memo(function BottomNav() {
       <div
         className="safe-bottom flex items-center justify-around px-3 pt-2.5 pb-2.5"
         style={{
-          background: 'rgba(6, 18, 15, 0.92)',
+          background: 'var(--nav-glass)',
           backdropFilter: 'blur(24px) saturate(1.3)',
           WebkitBackdropFilter: 'blur(24px) saturate(1.3)',
-          borderTop: '1px solid rgba(255,255,255,0.04)',
+          borderTop: '1px solid var(--border-subtle)',
         }}
       >
         {navItems.map(({ href, label, icon: Icon }) => {
@@ -174,7 +176,7 @@ const BottomNav = memo(function BottomNav() {
                 <motion.div
                   layoutId="nav-dot"
                   className="absolute -top-0.5 w-5 h-0.5 rounded-full"
-                  style={{ background: 'linear-gradient(90deg, #1a7a6b, #12a393)' }}
+                  style={{ background: 'linear-gradient(90deg, var(--accent), #12a393)' }}
                   transition={{ type: 'spring' as const, stiffness: 400, damping: 30 }}
                 />
               )}

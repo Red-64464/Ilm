@@ -54,7 +54,7 @@ const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
             type="button"
             onClick={handleClear}
             className="absolute right-3 p-1 rounded-full transition-colors duration-200 cursor-pointer"
-            style={{ color: 'var(--text-muted)', background: 'rgba(255,255,255,0.05)' }}
+            style={{ color: 'var(--text-muted)', background: 'var(--bg-surface-hover)' }}
             aria-label="Clear search"
           >
             <X size={14} />

@@ -2,11 +2,14 @@
 
 import { useState, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Search, BookOpen, Moon, Star, BookOpenCheck, SearchCode, Loader2 } from 'lucide-react';
+import { Search, BookOpen, Moon, Star, BookOpenCheck, SearchCode, Loader2, Radio } from 'lucide-react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import PageHeader from '@/components/layout/PageHeader';
 import SurahCard from '@/components/quran/SurahCard';
 import JuzList from '@/components/quran/JuzList';
+import VoiceButton from '@/components/ui/VoiceButton';
+import { voiceSearchVerses } from '@/lib/ai/mimo';
 
 const HifzTracker = dynamic(() => import('@/components/quran/HifzTracker'), {
   ssr: false,
@@ -21,6 +24,7 @@ const tabs = [
   { id: 'juz', label: 'Juz', icon: <Moon size={14} /> },
   { id: 'hifz', label: 'Mémorisation', icon: <Star size={14} /> },
   { id: 'search', label: 'Recherche', icon: <SearchCode size={14} /> },
+  { id: 'khotba', label: 'Khotba', icon: <Radio size={14} /> },
 ];
 
 const LATIN_ARTICLES = new Set(['al', 'el', 'as', 'ash', 'an', 'ar', 'at', 'ad', 'az', 'adh', 'ath']);
@@ -130,6 +134,7 @@ export default function QuranPage() {
   const [searchResults, setSearchResults] = useState<QuranSearchResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchTotal, setSearchTotal] = useState(0);
+  const [voiceSearchLoading, setVoiceSearchLoading] = useState(false);
 
   const filtered = useMemo(() => {
     if (!search.trim()) return SURAH_LIST;
@@ -148,6 +153,33 @@ export default function QuranPage() {
     setSearchTotal(data.totalResults);
     setSearchLoading(false);
   }, [searchQuery]);
+
+  const handleVoiceSearch = useCallback(async (blob: Blob) => {
+    setVoiceSearchLoading(true);
+    try {
+      const { query, verses } = await voiceSearchVerses(blob);
+      setSearchQuery(query);
+      setSearchResults(verses.map((v) => {
+        const surahInfo = SURAH_LIST[v.surah - 1];
+        return {
+          verseKey: `${v.surah}:${v.ayah}`,
+          surah: v.surah,
+          ayah: v.ayah,
+          surahName: surahInfo?.name ?? `Sourate ${v.surah}`,
+          surahNameAr: surahInfo?.nameAr ?? '',
+          text: '',
+          translation: v.reason,
+          translationSource: 'Mimo IA',
+          highlightedText: v.reason,
+        };
+      }));
+      setSearchTotal(verses.length);
+    } catch {
+      // silently fail — user sees no results
+    } finally {
+      setVoiceSearchLoading(false);
+    }
+  }, []);
 
   const hasPosition = position.surahNumber >= 1 && (position.surahNumber > 1 || position.ayahNumber > 1);
   const positionSurah = SURAH_LIST[position.surahNumber - 1];
@@ -244,7 +276,7 @@ export default function QuranPage() {
         className="sticky top-0 z-30 px-5 py-3 sm:px-8 lg:px-10"
         style={{ background: 'rgba(6,18,15,0.95)', backdropFilter: 'blur(12px)', borderBottom: '1px solid var(--border-subtle)' }}
       >
-        <div className="grid grid-cols-4 gap-1 rounded-2xl p-1" style={{ background: 'var(--bg-secondary)' }}>
+        <div className="grid grid-cols-5 gap-1 rounded-2xl p-1" style={{ background: 'var(--bg-secondary)' }}>
           {tabs.map((tab) => (
             <button
               key={tab.id}
@@ -340,6 +372,12 @@ export default function QuranPage() {
                   style={{ color: 'var(--text-primary)' }}
                 />
               </div>
+              <VoiceButton
+                onResult={handleVoiceSearch}
+                disabled={voiceSearchLoading}
+                size="sm"
+                label="Recherche vocale"
+              />
               <button
                 onClick={handleFullTextSearch}
                 disabled={searchLoading || !searchQuery.trim()}
@@ -417,6 +455,87 @@ export default function QuranPage() {
                 </p>
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === 'khotba' && (
+          <div className="space-y-5">
+            {/* Hero card */}
+            <div
+              className="rounded-2xl p-6 text-center space-y-4"
+              style={{
+                background: 'linear-gradient(135deg, rgba(46,158,140,0.12), rgba(12,36,32,0.9))',
+                border: '1px solid rgba(46,158,140,0.2)',
+              }}
+            >
+              <div className="flex justify-center">
+                <div className="p-4 rounded-2xl" style={{ background: 'rgba(46,158,140,0.12)' }}>
+                  <Radio size={28} style={{ color: 'var(--accent)' }} />
+                </div>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
+                  Traducteur de Khutbah
+                </h2>
+                <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  Traduction <strong>en direct</strong> du sermon arabe en français.
+                  L&apos;imam parle — la traduction apparaît automatiquement, phrase par phrase.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 text-center">
+                {[
+                  { label: 'Continu', desc: 'Écoute en permanence' },
+                  { label: 'Temps réel', desc: 'Traduction immédiate' },
+                  { label: 'Exportable', desc: 'Téléchargez le résumé' },
+                ].map((f) => (
+                  <div key={f.label} className="rounded-xl p-2" style={{ background: 'rgba(46,158,140,0.08)' }}>
+                    <p className="text-xs font-semibold mb-0.5" style={{ color: 'var(--accent)' }}>{f.label}</p>
+                    <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>{f.desc}</p>
+                  </div>
+                ))}
+              </div>
+
+              <Link
+                href="/sermon"
+                className="flex items-center justify-center gap-2 py-3.5 px-6 rounded-xl text-sm font-semibold transition-all"
+                style={{
+                  background: 'linear-gradient(135deg, #1a7a6b, #12a393)',
+                  color: '#fff',
+                  boxShadow: '0 4px 16px rgba(46,158,140,0.3)',
+                }}
+              >
+                <Radio size={16} />
+                Ouvrir le traducteur de sermon
+              </Link>
+            </div>
+
+            {/* Instructions */}
+            <div className="rounded-2xl p-4 space-y-3" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                Comment ça marche
+              </p>
+              {[
+                { step: '1', text: 'Ouvrez la page et appuyez sur "Démarrer la traduction"' },
+                { step: '2', text: 'Approchez votre téléphone ou tablette du haut-parleur de la mosquée' },
+                { step: '3', text: 'L\'arabe est reconnu automatiquement et traduit en français en direct' },
+                { step: '4', text: 'Téléchargez la transcription complète à la fin du sermon' },
+              ].map((item) => (
+                <div key={item.step} className="flex items-start gap-3">
+                  <span
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0"
+                    style={{ background: 'rgba(46,158,140,0.12)', color: 'var(--accent)' }}
+                  >
+                    {item.step}
+                  </span>
+                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{item.text}</p>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-[10px] text-center px-4" style={{ color: 'var(--text-muted)' }}>
+              Utilise la reconnaissance vocale de votre navigateur (Chrome/Edge recommandé) + Mimo IA pour la traduction
+            </p>
           </div>
         )}
       </div>

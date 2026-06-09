@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus, FileText, Pin, Heart, Archive,
   LayoutGrid, List, MoreVertical, Trash2, Copy,
-  Star, Upload, Globe, Loader2,
+  Star, Upload, Globe, Loader2, Camera, Mic, Music,
 } from 'lucide-react';
 import { analyzeArticle } from '@/lib/ai/mimo';
 import PageHeader from '@/components/layout/PageHeader';
@@ -18,6 +18,9 @@ import Modal from '@/components/ui/Modal';
 import EmptyState from '@/components/ui/EmptyState';
 import Skeleton from '@/components/ui/Skeleton';
 import JsonImportModal from '@/components/editor/JsonImportModal';
+import ImageTopicImporter from '@/components/editor/ImageTopicImporter';
+import VoiceButton from '@/components/ui/VoiceButton';
+import { dictateToTopic, transcribeAudioCourse } from '@/lib/ai/mimo';
 import { useAuth } from '@/contexts/AuthContext';
 import AuthGuard from '@/components/layout/AuthGuard';
 import { topicRepository } from '@/lib/repositories/topicRepository';
@@ -58,6 +61,18 @@ export default function TopicsPage() {
   const [importUrl, setImportUrl] = useState('');
   const [urlImportLoading, setUrlImportLoading] = useState(false);
   const [urlImportError, setUrlImportError] = useState('');
+
+  // Image / omni import
+  const [showImageImport, setShowImageImport] = useState(false);
+
+  // Voice dictation
+  const [dictationLoading, setDictationLoading] = useState(false);
+
+  // Audio course import
+  const [showAudioImport, setShowAudioImport] = useState(false);
+  const [audioImportTitle, setAudioImportTitle] = useState('');
+  const [audioImportLoading, setAudioImportLoading] = useState(false);
+  const [audioImportError, setAudioImportError] = useState('');
 
   useEffect(() => {
     if (!user) return;
@@ -164,6 +179,68 @@ export default function TopicsPage() {
     }
   }, [user, importUrl, urlImportLoading, router]);
 
+  const handleImageImport = useCallback(async (
+    title: string,
+    blocks: { type: string; content: string; metadata?: Record<string, string> }[],
+  ) => {
+    if (!user || creating) return;
+    const VALID_TYPES = new Set([
+      'paragraph', 'heading1', 'heading2', 'heading3',
+      'quote', 'bullet-list', 'numbered-list',
+      'callout', 'reflection', 'reminder', 'source',
+      'hadith', 'verse', 'dua', 'definition',
+      'checklist', 'poem', 'timeline', 'warning', 'divider',
+    ]);
+    const topicBlocks = blocks
+      .filter((b) => VALID_TYPES.has(b.type))
+      .map((b, i) => ({
+        id: `block-${Date.now()}-${Math.random().toString(36).substring(2, 9)}-${i}`,
+        type: b.type as import('@/types').TopicBlock['type'],
+        content: b.content,
+        metadata: b.metadata,
+        order: i,
+      }));
+    const topic = await topicRepository.create(user.id, title);
+    await topicRepository.updateBlocks(topic.id, topicBlocks);
+    queryCache.invalidate(`topics:${user.id}`);
+    setShowImageImport(false);
+    router.push(`/topics/${topic.id}`);
+  }, [user, creating, router]);
+
+  const handleVoiceDictation = useCallback(async (blob: Blob) => {
+    if (!user) return;
+    setDictationLoading(true);
+    try {
+      const result = await dictateToTopic(blob);
+      await handleImageImport(result.title, result.blocks);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Erreur de dictée vocale.');
+    } finally {
+      setDictationLoading(false);
+    }
+  }, [user, handleImageImport]);
+
+  const handleAudioCourseFile = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+    if (file.size > 25 * 1024 * 1024) {
+      setAudioImportError('Fichier trop grand (max 25MB).');
+      return;
+    }
+    setAudioImportLoading(true);
+    setAudioImportError('');
+    try {
+      const result = await transcribeAudioCourse(file, audioImportTitle || file.name);
+      await handleImageImport(result.title, result.blocks);
+      setShowAudioImport(false);
+      setAudioImportTitle('');
+    } catch (e) {
+      setAudioImportError(e instanceof Error ? e.message : 'Erreur de transcription.');
+    } finally {
+      setAudioImportLoading(false);
+    }
+  }, [user, audioImportTitle, handleImageImport]);
+
   const handleAction = useCallback(
     async (action: string, topic: Topic) => {
       setContextMenu(null);
@@ -209,7 +286,7 @@ export default function TopicsPage() {
         title="Mes Topics"
         subtitle="Votre espace de savoir personnel"
         rightAction={
-          <div className="flex gap-2">
+          <div className="flex gap-2 items-center">
             <Button
               variant="secondary"
               size="sm"
@@ -221,11 +298,25 @@ export default function TopicsPage() {
             <Button
               variant="secondary"
               size="sm"
-              iconLeft={<Upload size={14} />}
-              onClick={() => { setError(''); setShowJsonImport(true); }}
+              iconLeft={<Camera size={14} />}
+              onClick={() => setShowImageImport(true)}
             >
-              JSON
+              Image
             </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              iconLeft={<Music size={14} />}
+              onClick={() => { setAudioImportError(''); setAudioImportTitle(''); setShowAudioImport(true); }}
+            >
+              Audio
+            </Button>
+            <VoiceButton
+              onResult={handleVoiceDictation}
+              disabled={dictationLoading}
+              size="sm"
+              label="Dicter une réflexion"
+            />
             <Button
               variant="primary"
               size="sm"
@@ -530,6 +621,66 @@ export default function TopicsPage() {
               {urlImportLoading ? 'Import en cours...' : 'Importer'}
             </Button>
           </div>
+        </div>
+      </Modal>
+
+      {/* Image / Omni import modal */}
+      <Modal isOpen={showImageImport} onClose={() => setShowImageImport(false)} title="Importer depuis une image">
+        <ImageTopicImporter
+          onImport={handleImageImport}
+          onClose={() => setShowImageImport(false)}
+        />
+      </Modal>
+
+      {/* Audio course import modal */}
+      <Modal isOpen={showAudioImport} onClose={() => setShowAudioImport(false)} title="Transcrire un cours audio">
+        <div className="space-y-4">
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            Importez un fichier audio (MP3, M4A, WAV) — Mimo transcrit et structure automatiquement les notes du cours.
+          </p>
+          <div>
+            <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+              Titre du cours (optionnel)
+            </label>
+            <input
+              value={audioImportTitle}
+              onChange={(e) => setAudioImportTitle(e.target.value)}
+              placeholder="Ex: Cours sur les piliers de l'Islam"
+              className="w-full rounded-xl px-4 py-3 text-sm outline-none"
+              style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+            />
+          </div>
+          <div
+            className="rounded-xl p-4 text-center cursor-pointer transition-all"
+            style={{ background: 'rgba(46,158,140,0.04)', border: '2px dashed rgba(46,158,140,0.3)' }}
+            onClick={() => document.getElementById('audio-course-input')?.click()}
+          >
+            <Music size={28} className="mx-auto mb-2" style={{ color: 'var(--accent)', opacity: 0.7 }} />
+            <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+              {audioImportLoading ? 'Transcription en cours…' : 'Cliquez pour choisir un fichier audio'}
+            </p>
+            <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>MP3 · M4A · WAV · max 25MB</p>
+            <input
+              id="audio-course-input"
+              type="file"
+              accept="audio/mpeg,audio/mp4,audio/wav,audio/webm,audio/ogg"
+              className="hidden"
+              onChange={handleAudioCourseFile}
+              disabled={audioImportLoading}
+            />
+          </div>
+          {audioImportLoading && (
+            <div className="flex items-center justify-center gap-2 py-2">
+              <Loader2 size={16} className="animate-spin" style={{ color: 'var(--accent)' }} />
+              <span className="text-sm" style={{ color: 'var(--text-muted)' }}>Mimo transcrit et analyse le cours…</span>
+            </div>
+          )}
+          {audioImportError && (
+            <p className="text-xs" style={{ color: '#f87171' }}>⚠️ {audioImportError}</p>
+          )}
+          <Button variant="secondary" size="md" onClick={() => setShowAudioImport(false)} className="w-full">
+            Annuler
+          </Button>
         </div>
       </Modal>
     </div>
